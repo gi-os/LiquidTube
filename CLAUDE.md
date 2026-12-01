@@ -13,7 +13,8 @@ shipped" to "fixed"; the real app is edited, so the Home feed, sign-in and Premi
 1. **No Shorts** (done, first pass — `Shorts.x`): the Shorts tab, Shorts shelves and cells in feeds, and
    starting up in the Shorts player. Not yet: the Shorts chip in search, the Shorts tab on a channel page,
    and a Short opened from a link or notification (still plays in the Shorts player).
-2. **Home tab** (tab bar done, first pass, unmeasured — `Bar.x`; the rest not started). Tab bar: the system tab bar instead of YouTube's own (a rail on the trailing
+2. **Home tab** (in the strip: rail, toolbar and search, from measured frames — `Bar.x`; the section tabs
+   beside the logo, the shelves and the portrait bar not started). Tab bar: the system tab bar instead of YouTube's own (a rail on the trailing
    edge in landscape, a labeled bottom bar in portrait); Subscriptions as its own tab instead of a chip in
    the header; Create out. Feed: the logo row's buttons into a system toolbar, search as a button under the
    tab bar; the section tabs (Home, Music, Live, More) on the logo's line; the scroll bar at the screen
@@ -44,14 +45,18 @@ screen yet.
   deleted, so no gap), `YTShortsStartupCoordinatorImpl -evaluateResumeToShorts`
   (`YTShortsStartupCoordinator` before 21.46). `LTBFilterSummary` counts
   what each has done, for the layout copy.
-- `Bar.x`          the tab bar, on the Duo's poses only (a window 600pt wide or more, or one with the
-  status bar's side strip): a Liquid Glass bar drawn inside `YTPivotBarView`, over YouTube's own, from its
-  `-itemViews` (`-pivotIdentifier`, `-selected`, the avatar) and tapping them (`-doTap`); a rail where
-  YouTube's bar is vertical, a labeled bar along the bottom otherwise. YouTube's subviews go clear but
-  still lay out, so ours follows the bar in and out of fullscreen. `YTPivotBarViewController -setRenderer:`
-  takes Create (FEuploads) out and adds Subscriptions after Home where the layout left it out (a copy of
-  the Home item pointed at FEsubscriptions). Written before any frames were measured: the sizes are
-  LiquidBird's sidebar's (52pt rail, 48pt rows) and the first dumps should correct them.
+- `Bar.x`          the strip beside the Duo's status bar (the window's right safe area, 84pt, folded
+  466x678 and unfolded on its side 951x669). YouTube's bar there is `YTFloatingPivotBarView` (the view of
+  `YTPivotBarViewController`: 52x208, 8pt left of the strip's centre, foot on the bottom safe area; it
+  slides off the right edge while a video is open), not `YTPivotBarView`. Ours is one view inside it, over
+  it: a glass rail (Home, Subscriptions, You; no Shorts, no Create), a round search button under it, and
+  a glass toolbar of the header's other buttons under the status bar (150pt down). All of it is drawn from
+  YouTube's own controls and taps them: `YTPivotBarItemView` (`-pivotIdentifier`, `-selected`, `-doTap`),
+  the `YTQTMButton`s in the topmost `YTRightNavigationButtons` (search is
+  `id.ui.navigation.search.button`), and for Subscriptions the Home page's "Subs" section tab (a
+  `YTTabButton`, `id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button`). YouTube's bar's
+  subviews and the header's button row go clear but still lay out. Where the bar isn't vertical in a strip
+  (unfolded upright, other devices) YouTube's own stays.
 - `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`), after PoomSmart's IAmYouTube
   (MIT; follow its current Tweak.x, not the stale copy in YouTube Plus's repo): the bundle id answered as
   YouTube's to every caller (`NSBundle`, main bundle only; answering only YouTube's own code got Google's
@@ -113,6 +118,11 @@ screen yet.
   (`build.sh --flex`, or run the workflow with `flex`) or `Debug.x`'s dump for anything unsure. Prefer
   accessibility labels/identifiers over private class names where it's a view; they survive app updates.
   Read those tweaks for hook points only; none is copied (YouTube Plus has no license).
+- Measured on the Duo, unfolded on its side (951x669, content column 867 wide): `YTHeaderView` 867x58 (logo
+  `id.youtube.logo` 129x48 at 0,5; button row 128x40 at 731,14), then `YTSubheaderContainerView` 867x48
+  holding the section tabs (`YTTabTitlesView` > `YTTabScrollingView` > `YTTabButton`s), the feed's
+  `YTAsyncCollectionView` inset 106 from the top, two columns of 411 with 16 margins and a 12 gutter. The
+  frosted top bar behind them is 951x106. Folded upright the column is 382 wide.
 - YouTube's feed and watch page are server-driven elements drawn by Texture (`YTIElementRenderer`,
   `_ASDisplayView`), not plain UIKit. Change layout only from real frames (the dumps,
   `scripts/dump_receiver.sh`), never by guessing from screenshots.

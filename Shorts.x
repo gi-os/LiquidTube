@@ -61,27 +61,45 @@ static void LTBDropShortsTab(id renderer) {
 %end
 %end
 
+// The Duo's bar is its own class, YTFloatingPivotBarView, which the hook above never saw. If it takes the
+// model the same way, Shorts goes here; Bar.x leaves Shorts out of the rail it draws either way.
+%group ShortsFloatingTab
+%hook YTFloatingPivotBarView
+- (void)setRenderer:(id)renderer {
+    if (sHideShorts) LTBDropShortsTab(renderer);
+    %orig;
+}
+%end
+%end
+
 // MARK: - 2. Shorts shelves and cells
 
 // Feeds are lists of YTIElementRenderer (server-driven "elements"). Its description names the template it
 // draws; the Shorts ones are shorts_shelf.eml (a shelf), shorts_video_cell.eml (one Short in a grid or in
 // search) and the "Shorts" shelf header. Watch history keeps its Shorts: it's a record, not a feed.
-// What the feed's elements call themselves goes in the log too, so a renamed template shows up in the
-// layout copy: the first few of any kind, and anything with "short" in it (60 characters of each, no more).
+// What the feed's Shorts elements call themselves goes in the log, so a renamed template shows up in the
+// layout copy. The description is the whole message as text; only the words in it that mention shorts are
+// kept (template names such as shorts_shelf.eml), each once.
 static void LTBNoteElement(NSString *d) {
     static NSMutableSet<NSString *> *noted;
-    static NSUInteger any, shorts;
+    static NSRegularExpression *word;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ noted = [NSMutableSet set]; });
-    NSString *head = [d substringToIndex:MIN(d.length, (NSUInteger)60)];
-    BOOL mentionsShorts = [d rangeOfString:@"short" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    dispatch_once(&once, ^{
+        noted = [NSMutableSet set];
+        word = [NSRegularExpression regularExpressionWithPattern:@"[A-Za-z0-9_.\\-]*[Ss]horts?[A-Za-z0-9_.\\-]*" options:0 error:nil];
+    });
+    if ([d rangeOfString:@"hort"].location == NSNotFound) return;
+    NSMutableArray<NSString *> *fresh = [NSMutableArray array];
     @synchronized (noted) {
-        if ([noted containsObject:head]) return;
-        if (mentionsShorts ? shorts >= 24 : any >= 12) return;
-        if (mentionsShorts) shorts++; else any++;
-        [noted addObject:head];
+        if (noted.count >= 40) return;
+        for (NSTextCheckingResult *m in [word matchesInString:d options:0 range:NSMakeRange(0, MIN(d.length, (NSUInteger)20000))]) {
+            NSString *token = [d substringWithRange:m.range];
+            if (token.length > 60 || [noted containsObject:token]) continue;
+            [noted addObject:token];
+            [fresh addObject:token];
+        }
     }
-    LTBLog(@"element%@: %@", mentionsShorts ? @" (shorts)" : @"", head);
+    if (fresh.count) LTBLog(@"shorts element words: %@", [fresh componentsJoinedByString:@" "]);
 }
 
 static BOOL LTBIsShortsElement(id element) {
@@ -165,6 +183,7 @@ static BOOL LTBIsShortsCell(UICollectionViewCell *cell) {
 
     NSMutableArray<NSString *> *missing = [NSMutableArray array];
     if (objc_getClass("YTPivotBarView")) { %init(ShortsTab); } else [missing addObject:@"YTPivotBarView"];
+    if (objc_getClass("YTFloatingPivotBarView")) %init(ShortsFloatingTab);
     if (objc_getClass("YTIElementRenderer")) { %init(ShortsElements); } else [missing addObject:@"YTIElementRenderer"];
     if (objc_getClass("YTAsyncCollectionView")) { %init(ShortsCells); } else [missing addObject:@"YTAsyncCollectionView"];
     if (objc_getClass("YTShortsStartupCoordinatorImpl")) { %init(ShortsStartup); }

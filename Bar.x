@@ -1,36 +1,46 @@
 #import "LiquidTube.h"
 
-// The tab bar, part one of the Home tab list: a system-style Liquid Glass bar in place of YouTube's own
-// (a rail where YouTube's bar is vertical, in the strip beside the Duo's status bar; a labeled bar where
-// it runs along the bottom), Subscriptions as a tab of its own, and Create out.
+// The strip beside the Duo's status bar, from the Home tab list: a system-style Liquid Glass tab rail in
+// place of YouTube's own floating bar, with Subscriptions as a tab of its own and no Shorts or Create; the
+// header's buttons (messages, notifications) as a glass toolbar under the status bar; and search as a
+// round button under the rail.
 //
-// YouTube's bar stays where it is and keeps doing the work: YTPivotBarView lays its YTPivotBarItemViews
-// out, and ours is a view inside it, over them, drawn from what they are (-itemViews: -pivotIdentifier,
-// -selected, the avatar in -navigationButtonImageView) and tapping them (-doTap). So it shows, hides and
-// moves with YouTube's bar (fullscreen, the Shorts player), and a tab YouTube adds shows up in it. Only on
-// the Duo's poses; an ordinary iPhone held upright keeps YouTube's bar. Class and method names are from
-// 21.46.3's metadata (the build log's dump_classes); sizes are LiquidBird's sidebar's until measured.
+// Measured (dumps of 21.46.3 on the Duo, 1 Dec 2026): the strip is the window's right safe area, 84pt,
+// folded (466x678) and unfolded on its side (951x669). YouTube's bar there is YTFloatingPivotBarView, the
+// view of YTPivotBarViewController: 52x208, 8pt left of the strip's centre, its foot on the bottom safe
+// area (34pt), holding a blur, a 44pt selection lozenge and one 52pt YTPivotBarItemView per tab (Home,
+// Shorts, Create, You). It slides off the right edge while a video is open. The header's buttons are
+// YTQTMButtons in YTRightNavigationButtons (search: id.ui.navigation.search.button); the section tabs under
+// the logo are YTTabButtons (Subs: id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button).
+//
+// Ours is one view inside YouTube's bar, over it, so it shows, hides and slides with it. Everything in it
+// is drawn from YouTube's own controls and taps them: nothing navigates by itself. YouTube's subviews go
+// clear but still lay out. Only where the bar is vertical (the strip); other poses keep YouTube's bar.
 
-static const CGFloat LTBDuoWindow = 600;   // wider than any iPhone held upright: the Duo unfolded
-static const CGFloat LTBGlassWidth = 52;   // the rail
+static const CGFloat LTBGlassWidth = 52;      // YouTube's bar's width, and the system rail's
 static const CGFloat LTBRow = 48;
 static const CGFloat LTBPad = 4;
-static const CGFloat LTBBarHeight = 58;    // the bottom bar
-static const CGFloat LTBTabWidth = 84;
+static const CGFloat LTBCircle = 44;          // search
+static const CGFloat LTBGap = 8;
+static const CGFloat LTBToolRow = 44;
+static const CGFloat LTBSideStatusBottom = 150;   // where the clock and Wi-Fi end in the strip (LiquidBird's measure)
+
+static NSString *const LTBSubsTabID = @"id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button";
+static NSString *const LTBHomeTabID = @"id.ui.tab.FEwhat_to_watch.button";
+static NSString *const LTBSearchID = @"id.ui.navigation.search.button";
 
 static const void *kLTBBar = &kLTBBar;
 static const void *kLTBHidden = &kLTBHidden;
 static const void *kLTBSyncQueued = &kLTBSyncQueued;
+static const void *kLTBMoved = &kLTBMoved;
 
-// The strip down the trailing edge the Duo's status bar runs in (a safe area on that side only), or 0.
+static __weak UIView *sBar;   // YouTube's bar, the one in the window
+static NSHashTable<UIView *> *sMovedButtons;   // header button rows whose drawing moved into our toolbar
+
 static CGFloat LTBSideStrip(UIWindow *w) {
     if (!w) return 0;
     UIEdgeInsets safe = w.safeAreaInsets;
     return (safe.right >= 40 && safe.left < 20) ? safe.right : 0;
-}
-
-static BOOL LTBIsDuoPose(UIWindow *w) {
-    return w && (w.bounds.size.width >= LTBDuoWindow || LTBSideStrip(w) > 0);
 }
 
 static UIVisualEffectView *LTBGlassView(void) {
@@ -48,52 +58,99 @@ static UIVisualEffectView *LTBGlassView(void) {
     return v;
 }
 
-// MARK: - What a tab is called and drawn with
+// MARK: - Finding YouTube's controls
 
-static NSString *LTBTabTitle(NSString *identifier, NSString *fallback) {
-    NSDictionary<NSString *, NSString *> *titles = @{ @"FEwhat_to_watch": @"Home", @"FEsubscriptions": @"Subscriptions",
-                                                      @"FElibrary": @"You", @"FEshorts": @"Shorts", @"FEuploads": @"Create" };
-    return titles[identifier] ?: (fallback.length ? fallback : @"");
+static void LTBCollect(UIView *v, Class cls, NSMutableArray<UIView *> *out, NSInteger depth) {
+    if (!v || depth > 40) return;
+    if ([v isKindOfClass:cls]) { [out addObject:v]; return; }
+    for (UIView *s in v.subviews) LTBCollect(s, cls, out, depth + 1);
 }
 
-static UIImage *LTBTabSymbol(NSString *identifier, BOOL selected) {
-    NSDictionary<NSString *, NSString *> *symbols = @{ @"FEwhat_to_watch": @"house", @"FEsubscriptions": @"play.square.stack",
-                                                       @"FElibrary": @"person.crop.circle", @"FEshorts": @"bolt",
-                                                       @"FEuploads": @"plus.circle" };
-    NSString *name = symbols[identifier];
-    if (!name) return nil;
-    UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium];
+// The first view with this accessibility identifier, topmost first, skipping what's hidden. A view we made
+// clear ourselves (kLTBMoved) still counts: it's only its drawing that moved.
+static UIView *LTBFindID(UIView *v, NSString *identifier, NSInteger depth) {
+    if (!v || depth > 45 || v.hidden) return nil;
+    if (v.alpha < 0.01 && !objc_getAssociatedObject(v, kLTBMoved)) return nil;
+    if ([v.accessibilityIdentifier isEqualToString:identifier]) return v;
+    for (UIView *s in v.subviews.reverseObjectEnumerator) {
+        UIView *found = LTBFindID(s, identifier, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void LTBTap(UIView *v) {
+    if ([v isKindOfClass:UIControl.class]) [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+    else [v accessibilityActivate];
+}
+
+static BOOL LTBIsSelected(UIView *v) {
+    if (!v) return NO;
+    if ([v isKindOfClass:UIControl.class] && ((UIControl *)v).selected) return YES;
+    return (v.accessibilityTraits & UIAccessibilityTraitSelected) != 0;
+}
+
+static UIImage *LTBImageIn(UIView *v) {
+    for (UIView *s in v.subviews)
+        if ([s isKindOfClass:UIImageView.class] && !s.hidden && ((UIImageView *)s).image) return ((UIImageView *)s).image;
+    return nil;
+}
+
+// The header buttons of the page on top: the topmost YTRightNavigationButtons in the window.
+static UIView *LTBTopRightButtons(UIView *v, Class cls, NSInteger depth) {
+    if (!v || !cls || depth > 45 || v.hidden) return nil;
+    if ([v isKindOfClass:cls]) return v.window ? v : nil;
+    for (UIView *s in v.subviews.reverseObjectEnumerator) {
+        UIView *found = LTBTopRightButtons(s, cls, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// MARK: - A glass pill of buttons, one above the other
+
+@interface LTBItem : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic) BOOL selected, original;     // original: the picture as it is (an avatar), not tinted
+@property (nonatomic, copy) void (^action)(void);
+@end
+
+@implementation LTBItem
+@end
+
+static LTBItem *LTBMakeItem(NSString *title, UIImage *image, BOOL selected, void (^action)(void)) {
+    LTBItem *item = [LTBItem new];
+    item.title = title;
+    item.image = image;
+    item.selected = selected;
+    item.action = action;
+    return item;
+}
+
+static UIImage *LTBSymbol(NSString *name, BOOL selected, CGFloat size) {
+    UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
     UIImage *image = selected ? [UIImage systemImageNamed:[name stringByAppendingString:@".fill"] withConfiguration:c] : nil;
     return image ?: [UIImage systemImageNamed:name withConfiguration:c];
 }
 
-// MARK: - The bar
-
-@interface LTBTab : NSObject
-@property (nonatomic, copy) NSString *identifier, *title;
-@property (nonatomic, strong) UIImage *image;   // the tab's own picture (the account's avatar), if it has one
-@property (nonatomic) BOOL selected;
-@property (nonatomic, weak) UIView *itemView;   // YouTube's YTPivotBarItemView
+@interface LTBPill : UIView
+@property (nonatomic) CGFloat row;
+@property (nonatomic) BOOL showsSelection;
+- (void)setItems:(NSArray<LTBItem *> *)items;
+- (CGFloat)fittingHeight;
 @end
 
-@implementation LTBTab
-@end
-
-@interface LTBBar : UIView
-@property (nonatomic) BOOL vertical;
-@property (nonatomic, readonly) CGSize fittingSize;
-- (void)setTabs:(NSArray<LTBTab *> *)tabs;
-@end
-
-@implementation LTBBar {
+@implementation LTBPill {
     UIVisualEffectView *_glass;
     UIView *_lozenge;
     NSMutableArray<UIButton *> *_buttons;
-    NSArray<LTBTab *> *_tabs;
+    NSArray<LTBItem *> *_items;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
+        _row = LTBRow;
         _buttons = [NSMutableArray array];
         _glass = LTBGlassView();
         [self addSubview:_glass];
@@ -102,50 +159,37 @@ static UIImage *LTBTabSymbol(NSString *identifier, BOOL selected) {
         _lozenge.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.12];
         _lozenge.layer.cornerCurve = kCACornerCurveContinuous;
         _lozenge.userInteractionEnabled = NO;
+        _lozenge.hidden = YES;
         [_glass.contentView addSubview:_lozenge];
     }
     return self;
 }
 
-- (CGSize)fittingSize {
-    NSUInteger n = MAX(_tabs.count, (NSUInteger)1);
-    return self.vertical ? CGSizeMake(LTBGlassWidth, n * LTBRow + 2 * LTBPad)
-                         : CGSizeMake(n * LTBTabWidth + 2 * LTBPad, LTBBarHeight);
+- (CGFloat)fittingHeight {
+    if (_items.count == 1 && self.row <= LTBCircle) return LTBCircle;   // a lone button is a circle
+    return _items.count * self.row + 2 * LTBPad;
 }
 
-- (void)setTabs:(NSArray<LTBTab *> *)tabs {
-    _tabs = [tabs copy];
-    while (_buttons.count > tabs.count) { [_buttons.lastObject removeFromSuperview]; [_buttons removeLastObject]; }
-    while (_buttons.count < tabs.count) {
+- (void)setItems:(NSArray<LTBItem *> *)items {
+    _items = [items copy];
+    while (_buttons.count > items.count) { [_buttons.lastObject removeFromSuperview]; [_buttons removeLastObject]; }
+    while (_buttons.count < items.count) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.imageView.contentMode = UIViewContentModeScaleAspectFit;
         [b addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
         [_glass.contentView addSubview:b];
         [_buttons addObject:b];
     }
-    for (NSUInteger i = 0; i < tabs.count; i++) {
-        LTBTab *tab = tabs[i];
+    for (NSUInteger i = 0; i < items.count; i++) {
+        LTBItem *item = items[i];
         UIButton *b = _buttons[i];
         b.tag = (NSInteger)i;
-        UIColor *colour = tab.selected ? UIColor.labelColor : UIColor.secondaryLabelColor;
-        UIImage *image = tab.image ? [tab.image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]
-                                   : [LTBTabSymbol(tab.identifier, tab.selected) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
-        c.image = image;
-        c.imagePlacement = NSDirectionalRectEdgeTop;
-        c.imagePadding = 3;
-        c.contentInsets = NSDirectionalEdgeInsetsZero;
-        c.baseForegroundColor = colour;
-        c.background.backgroundColor = UIColor.clearColor;
-        if (!self.vertical && tab.title.length) {
-            UIFont *font = [UIFont systemFontOfSize:10 weight:tab.selected ? UIFontWeightSemibold : UIFontWeightMedium];
-            c.attributedTitle = [[NSAttributedString alloc] initWithString:tab.title
-                                                                attributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: colour }];
-            c.titleLineBreakMode = NSLineBreakByTruncatingTail;
-        }
-        b.configuration = c;
-        b.tintColor = colour;
-        b.accessibilityLabel = tab.title;
-        b.accessibilityTraits = UIAccessibilityTraitButton | (tab.selected ? UIAccessibilityTraitSelected : 0);
+        UIImage *image = [item.image imageWithRenderingMode:item.original ? UIImageRenderingModeAlwaysOriginal
+                                                                          : UIImageRenderingModeAlwaysTemplate];
+        [b setImage:image forState:UIControlStateNormal];
+        b.tintColor = (item.selected || !self.showsSelection) ? UIColor.labelColor : UIColor.secondaryLabelColor;
+        b.accessibilityLabel = item.title;
+        b.accessibilityTraits = UIAccessibilityTraitButton | (item.selected ? UIAccessibilityTraitSelected : 0);
     }
     [self setNeedsLayout];
 }
@@ -157,37 +201,59 @@ static UIImage *LTBTabSymbol(NSString *identifier, BOOL selected) {
     NSUInteger n = _buttons.count;
     _lozenge.hidden = YES;
     if (!n) return;
-    CGFloat w = self.bounds.size.width - 2 * LTBPad, h = self.bounds.size.height - 2 * LTBPad;
+    BOOL circle = n == 1 && self.bounds.size.height <= LTBCircle + 0.5;
+    CGFloat pad = circle ? 0 : LTBPad;
+    CGFloat w = self.bounds.size.width - 2 * pad, h = (self.bounds.size.height - 2 * pad) / n;
     for (NSUInteger i = 0; i < n; i++) {
-        CGRect f = self.vertical ? CGRectMake(LTBPad, LTBPad + i * (h / n), w, h / n)
-                                 : CGRectMake(LTBPad + i * (w / n), LTBPad, w / n, h);
+        CGRect f = CGRectMake(pad, pad + i * h, w, h);
         _buttons[i].frame = f;
-        if (i < _tabs.count && _tabs[i].selected) {
+        if (self.showsSelection && i < _items.count && _items[i].selected) {
             _lozenge.hidden = NO;
-            _lozenge.frame = f;
-            _lozenge.layer.cornerRadius = MIN(f.size.width, f.size.height) / 2;
+            _lozenge.frame = CGRectInset(f, 0, (h - MIN(w, h)) / 2);
+            _lozenge.layer.cornerRadius = MIN(w, h) / 2;
         }
     }
 }
 
 - (void)tapped:(UIButton *)b {
-    if (b.tag < 0 || (NSUInteger)b.tag >= _tabs.count) return;
-    UIView *item = _tabs[(NSUInteger)b.tag].itemView;
-    // YouTube's own tap on that tab: it selects it, pops to the top on a second tap, and logs it.
-    for (NSString *name in @[@"doTap", @"didTapButton"]) {
-        SEL sel = NSSelectorFromString(name);
-        if (LTBReturns(item, sel) != 'v') continue;
-        ((void (*)(id, SEL))objc_msgSend)(item, sel);
-        return;
-    }
-    [item accessibilityActivate];
+    if (b.tag < 0 || (NSUInteger)b.tag >= _items.count) return;
+    void (^action)(void) = _items[(NSUInteger)b.tag].action;
+    if (action) action();
 }
 @end
 
-// MARK: - Over YouTube's bar
+// MARK: - The strip: toolbar, rail, search
+
+@interface LTBStrip : UIView
+@property (nonatomic, readonly) LTBPill *toolbar, *rail, *search;
+@end
+
+@implementation LTBStrip
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _toolbar = [[LTBPill alloc] initWithFrame:CGRectZero];
+        _toolbar.row = LTBToolRow;
+        _rail = [[LTBPill alloc] initWithFrame:CGRectZero];
+        _rail.showsSelection = YES;
+        _search = [[LTBPill alloc] initWithFrame:CGRectZero];
+        _search.row = LTBCircle;
+        for (UIView *v in @[_toolbar, _rail, _search]) [self addSubview:v];
+    }
+    return self;
+}
+
+// The toolbar sits far above YouTube's bar, outside this view's bounds: touches reach it all the same.
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    for (UIView *v in self.subviews)
+        if (!v.hidden && CGRectContainsPoint(v.frame, point)) return YES;
+    return NO;
+}
+@end
+
+static void LTBQueueSync(void);
 
 static void LTBRestoreBar(UIView *bar) {
-    LTBBar *mine = objc_getAssociatedObject(bar, kLTBBar);
+    LTBStrip *mine = objc_getAssociatedObject(bar, kLTBBar);
     NSHashTable<UIView *> *hidden = objc_getAssociatedObject(bar, kLTBHidden);
     if (!mine && !hidden.count) return;
     [mine removeFromSuperview];
@@ -196,50 +262,159 @@ static void LTBRestoreBar(UIView *bar) {
     objc_setAssociatedObject(bar, kLTBHidden, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// The header's buttons draw themselves again: where our toolbar isn't there to stand in for them.
+static void LTBRestoreHeaderButtons(void) {
+    for (UIView *v in sMovedButtons.allObjects) {
+        v.alpha = 1;
+        objc_setAssociatedObject(v, kLTBMoved, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [sMovedButtons removeAllObjects];
+}
+
+// Subscriptions is the "Subs" section tab of the Home page: go Home first if another tab is up, then tap
+// it once it's on screen (the page comes up a moment after the tab is chosen).
+static void LTBOpenSubscriptions(UIView *homeItem, int attempt) {
+    UIWindow *w = sBar.window;
+    UIView *subs = LTBFindID(w, LTBSubsTabID, 0);
+    if (subs) { LTBTap(subs); LTBQueueSync(); return; }
+    if (attempt == 0 && homeItem) {
+        SEL doTap = NSSelectorFromString(@"doTap");
+        if (LTBReturns(homeItem, doTap) == 'v') ((void (*)(id, SEL))objc_msgSend)(homeItem, doTap);
+    }
+    if (attempt >= 14) { LTBLog(@"bar: the Subs section tab never appeared"); return; }
+    __weak UIView *weakHome = homeItem;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LTBOpenSubscriptions(weakHome, attempt + 1);
+    });
+}
+
 static void LTBSyncBar(UIView *bar) {
     UIWindow *w = bar.window;
     if (!w) return;
-    NSArray *itemViews = LTBObj(bar, @"itemViews");
-    if (!LTBOn(LTBKeyBar) || !LTBIsDuoPose(w) || ![itemViews isKindOfClass:NSArray.class]) { LTBRestoreBar(bar); return; }
+    sBar = bar;
+    Class itemClass = objc_getClass("YTPivotBarItemView");
+    NSMutableArray<UIView *> *found = [NSMutableArray array];
+    if (itemClass) for (UIView *s in bar.subviews) if (s != objc_getAssociatedObject(bar, kLTBBar)) LTBCollect(s, itemClass, found, 0);
 
-    // The tabs YouTube is showing, in its order, and where they sit in its bar.
-    NSMutableArray<LTBTab *> *tabs = [NSMutableArray array];
+    // YouTube's tabs, in its order, and where they sit in its bar.
+    NSMutableDictionary<NSString *, UIView *> *byID = [NSMutableDictionary dictionary];
+    NSMutableArray<NSString *> *order = [NSMutableArray array];
     CGRect anchor = CGRectNull;
-    for (UIView *item in itemViews) {
-        if (![item isKindOfClass:UIView.class] || item.hidden || !item.superview || CGRectIsEmpty(item.bounds)) continue;
+    for (UIView *item in found) {
+        if (item.hidden || CGRectIsEmpty(item.bounds)) continue;
         NSString *identifier = LTBObj(item, @"pivotIdentifier");
-        if (![identifier isKindOfClass:NSString.class] || !identifier.length) continue;
-        LTBTab *tab = [LTBTab new];
-        tab.identifier = identifier;
-        tab.title = LTBTabTitle(identifier, item.accessibilityLabel);
-        tab.selected = LTBBool(item, @"selected");
-        tab.itemView = item;
-        if (!LTBTabSymbol(identifier, NO) || [identifier isEqualToString:@"FElibrary"]) {
-            UIImageView *picture = LTBObj(item, @"navigationButtonImageView");
-            if ([picture isKindOfClass:UIImageView.class] && picture.image) {
-                // The avatar as YouTube drew it; any other unknown tab's glyph, tinted like ours.
-                tab.image = [identifier isEqualToString:@"FElibrary"] ? picture.image : nil;
-                if (!tab.image && !LTBTabSymbol(identifier, NO))
-                    tab.image = [picture.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-            }
-        }
-        [tabs addObject:tab];
+        if (![identifier isKindOfClass:NSString.class] || !identifier.length || byID[identifier]) continue;
+        byID[identifier] = item;
+        [order addObject:identifier];
         anchor = CGRectUnion(anchor, [item convertRect:item.bounds toView:bar]);
     }
-    if (!tabs.count || CGRectIsNull(anchor)) { LTBRestoreBar(bar); return; }
+    BOOL vertical = !CGRectIsNull(anchor) && anchor.size.height > anchor.size.width * 1.5;
+    if (!LTBOn(LTBKeyBar) || LTBSideStrip(w) <= 0 || !vertical || !order.count) {
+        LTBRestoreBar(bar);
+        LTBRestoreHeaderButtons();
+        return;
+    }
+    // While the bar is slid off the screen (a video is open) nothing of ours can be reached, so nothing of
+    // YouTube's is taken over either.
+    BOOL onScreen = CGRectIntersectsRect(w.bounds, [bar convertRect:bar.bounds toView:w]);
+    if (!onScreen) LTBRestoreHeaderButtons();
 
-    LTBBar *mine = objc_getAssociatedObject(bar, kLTBBar);
+    // YouTube's own light or dark, which needn't be the system's: its page style where the bar has one
+    // (1 is dark), else the colour it draws its icons in.
+    BOOL dark = w.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (LTBReturns(bar, NSSelectorFromString(@"pageStyle"))) {
+        dark = LTBInt(bar, @"pageStyle") == 1;
+    } else {
+        UIColor *tint = LTBObj(byID[order.firstObject], @"iconTintColorSelected");
+        CGFloat white = 0, alpha = 0;
+        if ([tint isKindOfClass:UIColor.class] && [tint getWhite:&white alpha:&alpha]) dark = white > 0.5;
+    }
+
+    // The rail: Home, Subscriptions (the Home page's "Subs" section, shown as a tab), then YouTube's other
+    // tabs. Shorts and Create are left out of it; they're still in YouTube's bar underneath, clear.
+    UIView *home = byID[@"FEwhat_to_watch"];
+    BOOL homeUp = LTBBool(home, @"selected");
+    UIView *subsTab = homeUp ? LTBFindID(w, LTBSubsTabID, 0) : nil;
+    BOOL subsUp = homeUp && LTBIsSelected(subsTab);
+    NSMutableArray<LTBItem *> *tabs = [NSMutableArray array];
+    for (NSString *identifier in order) {
+        UIView *item = byID[identifier];
+        if ([identifier isEqualToString:@"FEuploads"]) continue;
+        if ([identifier isEqualToString:@"FEshorts"] && LTBOn(LTBKeyShorts)) continue;
+        __weak UIView *weakItem = item;
+        void (^tapItem)(void) = ^{
+            UIView *strong = weakItem;
+            // YouTube's own tap on that tab: it selects it, pops to the top on a second tap, and logs it.
+            SEL doTap = NSSelectorFromString(@"doTap");
+            if (LTBReturns(strong, doTap) == 'v') ((void (*)(id, SEL))objc_msgSend)(strong, doTap);
+            else [strong accessibilityActivate];
+            LTBQueueSync();
+        };
+        if ([identifier isEqualToString:@"FEwhat_to_watch"]) {
+            [tabs addObject:LTBMakeItem(@"Home", LTBSymbol(@"house", homeUp && !subsUp, 19), homeUp && !subsUp, ^{
+                // From the Subs section, Home is its neighbour in the same row; otherwise it's the tab.
+                UIView *homeTab = LTBIsSelected(LTBFindID(sBar.window, LTBSubsTabID, 0)) ? LTBFindID(sBar.window, LTBHomeTabID, 0) : nil;
+                if (homeTab) { LTBTap(homeTab); LTBQueueSync(); } else tapItem();
+            })];
+            [tabs addObject:LTBMakeItem(@"Subscriptions", LTBSymbol(@"play.square.stack", subsUp, 19), subsUp, ^{
+                LTBOpenSubscriptions(weakItem, 0);
+            })];
+        } else if ([identifier isEqualToString:@"FElibrary"]) {
+            UIImageView *picture = LTBObj(item, @"navigationButtonImageView");
+            BOOL up = LTBBool(item, @"selected");
+            UIImage *avatar = [picture isKindOfClass:UIImageView.class] ? picture.image : nil;
+            LTBItem *you = LTBMakeItem(@"You", avatar ?: LTBSymbol(@"person.crop.circle", up, 21), up, tapItem);
+            you.original = avatar != nil;
+            [tabs addObject:you];
+        } else {
+            UIImageView *picture = LTBObj(item, @"navigationButtonImageView");
+            UIImage *glyph = [picture isKindOfClass:UIImageView.class] ? picture.image : nil;
+            [tabs addObject:LTBMakeItem(item.accessibilityLabel ?: identifier, glyph ?: LTBSymbol(@"circle", NO, 19),
+                                        LTBBool(item, @"selected"), tapItem)];
+        }
+    }
+
+    // The header's buttons, whatever the page on top has: search becomes the round button under the rail,
+    // the rest the toolbar. Their own drawing goes clear; they stay where they are, and are what's tapped.
+    NSMutableArray<LTBItem *> *tools = [NSMutableArray array];
+    LTBItem *search = nil;
+    UIView *buttons = onScreen ? LTBTopRightButtons(w, objc_getClass("YTRightNavigationButtons"), 0) : nil;
+    if (buttons) {
+        NSMutableArray<UIView *> *controls = [NSMutableArray array];
+        for (UIView *s in buttons.subviews)
+            if ([s isKindOfClass:UIControl.class] && !s.hidden && !CGRectIsEmpty(s.bounds)) [controls addObject:s];
+        [controls sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            return a.frame.origin.x < b.frame.origin.x ? NSOrderedAscending : (a.frame.origin.x > b.frame.origin.x ? NSOrderedDescending : NSOrderedSame);
+        }];
+        for (UIView *control in controls) {
+            UIImage *glyph = LTBImageIn(control);
+            if (!glyph) continue;
+            __weak UIView *weakControl = control;
+            LTBItem *tool = LTBMakeItem(control.accessibilityLabel, glyph, NO, ^{ LTBTap(weakControl); });
+            if ([control.accessibilityIdentifier isEqualToString:LTBSearchID]) search = tool; else [tools addObject:tool];
+        }
+        if (search || tools.count) {
+            if (buttons.alpha != 0) buttons.alpha = 0;
+            objc_setAssociatedObject(buttons, kLTBMoved, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!sMovedButtons) sMovedButtons = [NSHashTable weakObjectsHashTable];
+            [sMovedButtons addObject:buttons];
+        }
+    }
+    if (search) search.image = LTBSymbol(@"magnifyingglass", NO, 18);
+
+    LTBStrip *mine = objc_getAssociatedObject(bar, kLTBBar);
     if (!mine) {
-        mine = [[LTBBar alloc] initWithFrame:CGRectZero];
+        mine = [[LTBStrip alloc] initWithFrame:CGRectZero];
         objc_setAssociatedObject(bar, kLTBBar, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    mine.vertical = LTBBool(bar, @"isVertical") || anchor.size.height > anchor.size.width * 1.5;
-    // YouTube's own light or dark (its page style: 1 is dark), which needn't be the system's.
-    mine.overrideUserInterfaceStyle = LTBInt(bar, @"pageStyle") == 1 ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-    [mine setTabs:tabs];
+    mine.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    [mine.rail setItems:tabs];
+    [mine.toolbar setItems:tools];
+    [mine.search setItems:search ? @[search] : @[]];
+    mine.toolbar.hidden = tools.count == 0;
+    mine.search.hidden = search == nil;
 
-    // Everything YouTube draws in its bar goes clear (it's still laid out, and still what's tapped through
-    // ours); ours sits on top, centred where its tabs were, the rail's foot where its last tab's was.
+    // Everything YouTube draws in its bar goes clear; ours sits on top of it.
     NSHashTable<UIView *> *hidden = objc_getAssociatedObject(bar, kLTBHidden);
     if (!hidden) {
         hidden = [NSHashTable weakObjectsHashTable];
@@ -252,26 +427,32 @@ static void LTBSyncBar(UIView *bar) {
     }
     if (mine.superview != bar) [bar addSubview:mine];
     else if (bar.subviews.lastObject != mine) [bar bringSubviewToFront:mine];
+    if (!CGRectEqualToRect(mine.frame, bar.bounds)) mine.frame = bar.bounds;
 
-    CGSize size = mine.fittingSize;
-    CGRect frame;
-    if (mine.vertical) {
-        frame = CGRectMake(CGRectGetMidX(anchor) - size.width / 2, CGRectGetMaxY(anchor) + LTBPad - size.height, size.width, size.height);
-    } else {
-        size.width = MIN(size.width, bar.bounds.size.width - 16);
-        frame = CGRectMake(CGRectGetMidX(anchor) - size.width / 2, CGRectGetMidY(anchor) - size.height / 2, size.width, size.height);
-    }
-    frame = CGRectIntegral(frame);
-    if (!CGRectEqualToRect(mine.frame, frame)) {
-        mine.frame = frame;
-        LTBLog(@"bar: %@ %lu tabs at %@ in %@ (YouTube's tabs %@, strip %.0f)", mine.vertical ? @"rail" : @"bottom",
-               (unsigned long)tabs.count, NSStringFromCGRect(frame), NSStringFromCGRect(bar.bounds),
-               NSStringFromCGRect(anchor), LTBSideStrip(w));
-    }
+    // Packed from the foot of YouTube's bar up: search, then the rail. The toolbar hangs under the status
+    // bar's clock and Wi-Fi, wherever that leaves it relative to the bar.
+    CGFloat mid = CGRectGetMidX(anchor), foot = CGRectGetMaxY(anchor);
+    CGRect searchFrame = CGRectMake(mid - LTBCircle / 2, foot - LTBCircle, LTBCircle, LTBCircle);
+    CGFloat railHeight = mine.rail.fittingHeight;
+    CGFloat railFoot = search ? CGRectGetMinY(searchFrame) - LTBGap : foot;
+    CGRect railFrame = CGRectMake(mid - LTBGlassWidth / 2, railFoot - railHeight, LTBGlassWidth, railHeight);
+    CGFloat statusBottom = [w convertPoint:CGPointMake(0, LTBSideStatusBottom) toView:mine].y;
+    CGFloat toolHeight = mine.toolbar.fittingHeight;
+    CGRect toolFrame = CGRectMake(mid - LTBGlassWidth / 2, MIN(statusBottom, CGRectGetMinY(railFrame) - LTBGap - toolHeight),
+                                  LTBGlassWidth, toolHeight);
+    BOOL moved = !CGRectEqualToRect(mine.rail.frame, railFrame);
+    mine.search.frame = searchFrame;
+    mine.rail.frame = railFrame;
+    mine.toolbar.frame = toolFrame;
+    if (moved) LTBLog(@"bar: rail %@ (%lu tabs) toolbar %@ (%lu) search %@ in YouTube's bar %@, its tabs %@",
+                      NSStringFromCGRect(railFrame), (unsigned long)tabs.count, NSStringFromCGRect(toolFrame),
+                      (unsigned long)tools.count, search ? @"yes" : @"no", NSStringFromCGRect(bar.frame), [order componentsJoinedByString:@","]);
 }
 
-// Selection changes one item at a time and several at once; one sync after they've all changed.
-static void LTBQueueSync(UIView *bar) {
+// Selection, the header's buttons and the section tabs change one at a time and several at once; one sync
+// after they've all changed.
+static void LTBQueueSync(void) {
+    UIView *bar = sBar;
     if (!bar || objc_getAssociatedObject(bar, kLTBSyncQueued)) return;
     objc_setAssociatedObject(bar, kLTBSyncQueued, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIView *weakBar = bar;
@@ -283,8 +464,14 @@ static void LTBQueueSync(UIView *bar) {
     });
 }
 
-%group Bar
-%hook YTPivotBarView
+static BOOL LTBPointInOurs(UIView *bar, CGPoint point) {
+    LTBStrip *mine = objc_getAssociatedObject(bar, kLTBBar);
+    return mine.superview == bar && [mine pointInside:[bar convertPoint:point toView:mine] withEvent:nil];
+}
+
+// The bar on the Duo.
+%group FloatingBar
+%hook YTFloatingPivotBarView
 - (void)layoutSubviews {
     %orig;
     LTBSyncBar((UIView *)self);
@@ -292,13 +479,27 @@ static void LTBQueueSync(UIView *bar) {
 
 - (void)didMoveToWindow {
     %orig;
-    LTBQueueSync((UIView *)self);
+    sBar = (UIView *)self;
+    LTBQueueSync();
 }
 
-// YouTube's floating bar takes touches only on its own pill; ours may reach a little past it.
+// Sliding off for a video and back moves the bar without laying it out again.
+- (void)setFrame:(CGRect)frame {
+    BOOL moved = !CGPointEqualToPoint(((UIView *)self).frame.origin, frame.origin);
+    %orig;
+    if (moved) LTBQueueSync();
+}
+
+- (void)setCenter:(CGPoint)center {
+    BOOL moved = !CGPointEqualToPoint(((UIView *)self).center, center);
+    %orig;
+    if (moved) LTBQueueSync();
+}
+
+// With ours installed, a touch is the bar's only where ours is: the toolbar above its bounds included, the
+// room Shorts and Create left not.
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    LTBBar *mine = objc_getAssociatedObject(self, kLTBBar);
-    if (mine.superview == (UIView *)self && CGRectContainsPoint(mine.frame, point)) return YES;
+    if (objc_getAssociatedObject(self, kLTBBar)) return LTBPointInOurs((UIView *)self, point);
     return %orig;
 }
 %end
@@ -308,86 +509,39 @@ static void LTBQueueSync(UIView *bar) {
 %hook YTPivotBarItemView
 - (void)setSelected:(BOOL)selected {
     %orig;
-    Class barClass = objc_getClass("YTPivotBarView");
-    UIView *v = ((UIView *)self).superview;
-    while (v && !(barClass && [v isKindOfClass:barClass])) v = v.superview;
-    LTBQueueSync(v);
+    LTBQueueSync();
 }
 %end
 %end
 
-// MARK: - Which tabs there are
-
-// The bar's model again (see Shorts.x, which takes Shorts out of it in YTPivotBarView): the view
-// controller gets it first. Create goes (an icon-only item, FEuploads). Subscriptions comes in after Home
-// where the layout has left it out, as on the Duo, which gets a "Subs" chip in the header instead: a copy
-// of the Home item pointed at the subscriptions feed, since the item has too many parts to build from
-// nothing. Nothing is added unless every part took.
-static NSString *LTBPivotIdentifier(id supported, BOOL *iconOnly) {
-    NSString *identifier = LTBObj(LTBObj(supported, @"pivotBarItemRenderer"), @"pivotIdentifier");
-    if ([identifier isKindOfClass:NSString.class] && identifier.length) { if (iconOnly) *iconOnly = NO; return identifier; }
-    identifier = LTBObj(LTBObj(supported, @"pivotBarIconOnlyItemRenderer"), @"pivotIdentifier");
-    if (iconOnly) *iconOnly = YES;
-    return [identifier isKindOfClass:NSString.class] ? identifier : nil;
-}
-
-static BOOL LTBSet(id target, NSString *setter, id value) {
-    SEL sel = NSSelectorFromString(setter);
-    if (!target || !value || ![target respondsToSelector:sel]) return NO;
-    ((void (*)(id, SEL, id))objc_msgSend)(target, sel, value);
-    return YES;
-}
-
-static void LTBEditTabs(id renderer) {
-    NSMutableArray *items = LTBObj(renderer, @"itemsArray");
-    if (![items isKindOfClass:NSMutableArray.class] || !items.count) return;
-    NSInteger home = -1;
-    BOOL hasSubscriptions = NO;
-    for (NSInteger i = (NSInteger)items.count - 1; i >= 0; i--) {
-        BOOL iconOnly = NO;
-        NSString *identifier = LTBPivotIdentifier(items[(NSUInteger)i], &iconOnly);
-        if ([identifier isEqualToString:@"FEuploads"]) {
-            [items removeObjectAtIndex:(NSUInteger)i];
-            if (home > i) home--;
-            LTBLog(@"tabs: Create removed");
-        } else if ([identifier isEqualToString:@"FEsubscriptions"]) {
-            hasSubscriptions = YES;
-        } else if ([identifier isEqualToString:@"FEwhat_to_watch"] && !iconOnly) {
-            home = i;
-        }
-    }
-    if (hasSubscriptions || home < 0) return;
-
-    id copy = [items[(NSUInteger)home] copy];
-    id item = LTBObj(copy, @"pivotBarItemRenderer");
-    id browse = LTBObj(LTBObj(item, @"navigationEndpoint"), @"browseEndpoint");
-    NSString *was = LTBObj(browse, @"browseId");
-    if (![was isKindOfClass:NSString.class] || ![was isEqualToString:@"FEwhat_to_watch"]) {
-        LTBLog(@"tabs: Subscriptions not added, Home's endpoint isn't a browse of FEwhat_to_watch (%@)", was);
-        return;
-    }
-    if (!LTBSet(item, @"setPivotIdentifier:", @"FEsubscriptions") || !LTBSet(browse, @"setBrowseId:", @"FEsubscriptions")) {
-        LTBLog(@"tabs: Subscriptions not added, the item's setters are gone");
-        return;
-    }
-    NSArray *runs = LTBObj(LTBObj(item, @"title"), @"runsArray");
-    if ([runs isKindOfClass:NSArray.class] && runs.count) LTBSet(runs.firstObject, @"setText:", @"Subscriptions");
-    [items insertObject:copy atIndex:(NSUInteger)home + 1];
-    LTBLog(@"tabs: Subscriptions added after Home (%lu tabs)", (unsigned long)items.count);
-}
-
-%group Tabs
-%hook YTPivotBarViewController
-- (void)setRenderer:(id)renderer {
-    if (LTBOn(LTBKeyTabs)) LTBEditTabs(renderer);
+%group HeaderButtons
+%hook YTRightNavigationButtons
+- (void)layoutSubviews {
     %orig;
+    // A page's buttons come back opaque when it rebuilds them; the sync clears them again.
+    LTBQueueSync();
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    LTBQueueSync();
+}
+%end
+%end
+
+%group SectionTabs
+%hook YTTabButton
+- (void)setSelected:(BOOL)selected {
+    %orig;
+    LTBQueueSync();
 }
 %end
 %end
 
 %ctor {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ LTBKeyBar: @YES, LTBKeyTabs: @YES }];
-    if (objc_getClass("YTPivotBarView")) %init(Bar);
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ LTBKeyBar: @YES }];
+    if (objc_getClass("YTFloatingPivotBarView")) %init(FloatingBar);
     if (objc_getClass("YTPivotBarItemView")) %init(BarItems);
-    if (objc_getClass("YTPivotBarViewController")) %init(Tabs);
+    if (objc_getClass("YTRightNavigationButtons")) %init(HeaderButtons);
+    if (objc_getClass("YTTabButton")) %init(SectionTabs);
 }
