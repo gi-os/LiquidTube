@@ -126,13 +126,17 @@ jobs:
           fastlane adhoc
 
       # The repo is public, so the signed IPA (it carries the ad-hoc profile, with the devices in it)
-      # goes up encrypted to the Mac mini: a one-time key, itself encrypted to artifact-key.pub.pem, whose
-      # private half only ~/.config/liquidbird/artifact-key.pem there has (scripts/install_link.sh).
-      - name: Encrypt for the Mac mini
+      # goes up encrypted: a one-time key, itself encrypted once for each Mac that may install it. The
+      # Mac mini has the private half of artifact-key.pub.pem (~/.config/liquidbird/artifact-key.pem,
+      # LiquidBird's pair), the MacBook that of artifact-key.laptop.pub.pem
+      # (~/.config/liquidtube/artifact-key.pem). scripts/decrypt_artifact.sh opens it on either.
+      - name: Encrypt for the Macs that install it
         run: |
           export LB_KEY="$(/usr/bin/openssl rand -hex 32)"
           printf '%s' "$LB_KEY" | /usr/bin/openssl pkeyutl -encrypt -pubin -inkey artifact-key.pub.pem \
             -pkeyopt rsa_padding_mode:oaep -out out/LiquidTube.key.enc
+          printf '%s' "$LB_KEY" | /usr/bin/openssl pkeyutl -encrypt -pubin -inkey artifact-key.laptop.pub.pem \
+            -pkeyopt rsa_padding_mode:oaep -out out/LiquidTube.key.laptop.enc
           /usr/bin/openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:LB_KEY \
             -in out/LiquidTube.ipa -out out/LiquidTube.ipa.enc
           rm out/LiquidTube.ipa
@@ -143,6 +147,7 @@ jobs:
           path: |
             out/LiquidTube.ipa.enc
             out/LiquidTube.key.enc
+            out/LiquidTube.key.laptop.enc
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

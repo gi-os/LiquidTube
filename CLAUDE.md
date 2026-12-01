@@ -74,9 +74,17 @@ screen yet.
   `sign`: ad-hoc signs it (`fastlane/Fastfile`, match certs from gi-os/ios-certs) as `com.gios.liquidtube`
   for every registered device, strips app extensions, uploads `LiquidTube-adhoc` encrypted, deletes the
   unsigned artifact. Never a public release.
-- `scripts/install_link.sh [run-id] [minutes]`  on the Mac mini: serves a run's `LiquidTube-adhoc` as a
-  tap-to-install link (Cloudflare quick tunnel, random path, stops after 20 min). Decrypts with
-  `~/.config/liquidbird/artifact-key.pem` (the same key pair as LiquidBird's). Send Giovanni the link.
+- `scripts/install_usb.sh [run-id]`  on the MacBook (or any Mac with an artifact key and Xcode): downloads
+  a run's `LiquidTube-adhoc`, decrypts it and installs it on the iPhone plugged in, with `devicectl`. No
+  tunnel. The default way to install from the work MacBook.
+- `scripts/install_link.sh [run-id] [minutes]`  serves a run's `LiquidTube-adhoc` as a tap-to-install link
+  (Cloudflare quick tunnel, random path, stops after 20 min), for when the iPhone isn't at the Mac: the
+  Mac mini's way. With no run id it takes the latest successful run on `main`. Send Giovanni the link.
+- `scripts/decrypt_artifact.sh <dir>`  what both use: the signed IPA is uploaded encrypted with a one-time
+  key, itself encrypted once per Mac. The Mac mini opens it with `~/.config/liquidbird/artifact-key.pem`
+  (LiquidBird's pair, `artifact-key.pub.pem`), the MacBook with `~/.config/liquidtube/artifact-key.pem`
+  (`artifact-key.laptop.pub.pem`). A private key never leaves its Mac; a new Mac gets its own pair and a
+  line in the workflow's encrypt step.
 - `scripts/dump_receiver.sh [minutes]`  on the Mac mini: write-only receiver for a diagnostic build's layout
   dumps behind a quick tunnel; prints the `dump_url` to build with
   (`gh workflow run build.yml -R gi-os/LiquidTube -f dump_url=<url>`). Dumps land in `/tmp/ltb-dumps`.

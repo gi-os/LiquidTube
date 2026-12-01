@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: install_link.sh [run-id] [minutes]   (on the Mac mini; needs gh, cloudflared, python3)
+# Usage: install_link.sh [run-id] [minutes]   (on a Mac with an artifact key; needs gh, cloudflared, python3)
 # Serves the ad-hoc signed IPA from a build run (default: latest successful one on main) as a
 # tap-to-install link: a Cloudflare quick tunnel (random https://*.trycloudflare.com host) plus a
 # random path. Prints the link, then stops after [minutes] (default 20) so nothing stays exposed.
@@ -18,15 +18,8 @@ trap cleanup EXIT
 
 gh run download "$RUN" -R "$REPO" -n LiquidTube-adhoc -D "$WWW"
 IPA="$WWW/LiquidTube.ipa"
-# Builds upload it encrypted to this Mac (the repo is public): a one-time key encrypted to
-# artifact-key.pub.pem, whose private half is ~/.config/liquidbird/artifact-key.pem (the same key pair as
-# LiquidBird's).
-if [[ -f "$IPA.enc" ]]; then
-  LB_KEY="$(/usr/bin/openssl pkeyutl -decrypt -inkey "$HOME/.config/liquidbird/artifact-key.pem" \
-    -pkeyopt rsa_padding_mode:oaep -in "$WWW/LiquidTube.key.enc")" \
-    /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:LB_KEY -in "$IPA.enc" -out "$IPA"
-  rm "$IPA.enc" "$WWW/LiquidTube.key.enc"
-fi
+# Builds upload it encrypted (the repo is public): decrypted with whichever artifact key this Mac has.
+"$(dirname "$0")/decrypt_artifact.sh" "$WWW"
 VERSION="$(unzip -p "$IPA" 'Payload/*.app/Info.plist' | plutil -extract CFBundleShortVersionString raw -o - -)"
 
 PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
