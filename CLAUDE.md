@@ -1,0 +1,108 @@
+# LiquidTube
+
+Theos tweak injected into a decrypted App Store **YouTube** IPA (`com.google.ios.youtube`, base pinned at
+21.46.3). Personal sideload only, same shape as its siblings [[LiquidTok]] and [[LiquidBird]] — not a kit
+app (no `ci/app.env`), so `.github/mac/setup.sh` won't touch it. The repo was made with gi-os/ios-certs'
+**New repo** workflow, which also gave it the signing secrets.
+
+## Goals
+A YouTube with no Shorts and a layout that works on the iPhone Duo. The layout list is the two
+"fixing YouTube on iPhone Duo" videos by Zach (x.com/ZachColem, Nov 2026), each a set of switches from "as
+shipped" to "fixed"; the real app is edited, so the Home feed, sign-in and Premium stay.
+
+1. **No Shorts** (done, first pass — `Shorts.x`): the Shorts tab, Shorts shelves and cells in feeds, and
+   starting up in the Shorts player. Not yet: the Shorts chip in search, the Shorts tab on a channel page,
+   and a Short opened from a link or notification (still plays in the Shorts player).
+2. **Home tab** (not started). Tab bar: the system tab bar instead of YouTube's own (a rail on the trailing
+   edge in landscape, a labeled bottom bar in portrait); Subscriptions as its own tab instead of a chip in
+   the header; Create out. Feed: the logo row's buttons into a system toolbar, search as a button under the
+   tab bar; the section tabs (Home, Music, Live, More) on the logo's line; the scroll bar at the screen
+   edge. Shelves: scroll to the screen edge under the tab bar; inset matching the feed's margin; cards
+   exactly half a feed column wide (13pt short as shipped); the "…" button on the card's edge, not
+   overhanging. Portrait: the title row beside the clock, not below it. Cover screen: the same. Everywhere:
+   the products strip under a video on one inset, like the chapters strip.
+3. **Watch screen** (not started). Cover, page: the status bar as a strip across the top instead of a
+   column over the video; the channel (avatar, name, Join, bell) in that strip, tinted with a blur of the
+   video; the details line on the actions' row; actions as pills; the progress bar full width. Cover,
+   fullscreen (both ways round and upright): controls clear of the rounded corners and the camera hole, the
+   video against the flat hinge edge. Unfolded: the actions in the side bar where the tabs sit; the web's
+   two-column layout (video, title, channel row and related grid on the left, comments on the right); the
+   description opening in that right column in place of comments. Fullscreen morphs open and shut instead
+   of a jump cut. Upright fullscreen: the products chip clear of the time chip and styled like it. Half
+   folded: the video above the fold, the controls below.
+
+Switches are in `NSUserDefaults` (keys in `LiquidTube.h`), on by default, read at launch; no settings
+screen yet.
+
+## Layout
+- `LiquidTube.h`   switch keys; runtime-messaging helpers that check a selector's return type first (so a
+  dropped or changed selector is a no-op, not a crash). They call `-respondsToSelector:` before reading
+  the method: YouTube's protobuf models (`YTI*`) add their accessors lazily.
+- `Shorts.x`       the Shorts removal, four groups: `YTPivotBarView -setRenderer:` (the FEshorts item out of
+  the tab bar's model), `YTIElementRenderer -elementData` (Shorts shelves and cells draw nothing; watch
+  history keeps its Shorts), `YTAsyncCollectionView -cellForItemAtIndexPath:` (the emptied shelf cells
+  deleted, so no gap), `YTShortsStartupCoordinator -evaluateResumeToShorts`. `LTBFilterSummary` counts
+  what each has done, for the layout copy.
+- `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`): YouTube's own reads of the
+  bundle id answered with the genuine one (only for callers inside the app bundle; system frameworks
+  still see the signed id), Google's SDK identity getters, the SSO keychain group replaced with the one
+  this copy really has, and a Documents folder standing in for the app group. Not a toggle.
+- `Debug.x`        four-finger long press (three is the Duo's system copy/paste) copies the view/VC
+  hierarchy, the bar and player frames in window coordinates and the filter tally to the pasteboard. A
+  diagnostic build (workflow input `dump_url`) also POSTs that dump to `scripts/dump_receiver.sh` on the
+  Mac mini at launch and whenever the window shape or the screen on top changes. Defines `LTBLog`.
+- `LiquidTube.plist`  bundle filter (`com.google.ios.youtube`).
+- `scripts/verify_ipa.py`  the trust gate: the base IPA is a decrypted build from a stranger's archive.org
+  upload, so before anything is injected this checks it's still Apple's — every Mach-O carries its App
+  Store CMS signature chained to Apple Root CA, every unencrypted page (and the header, cryptid restored)
+  hashes to the code directory, every sealed resource is unchanged and nothing unsealed was added. The
+  decrypted `__TEXT` itself can't be checked (Apple hashed it encrypted). `build.sh` runs it; it needs
+  macOS (`/usr/bin/openssl`, the system root keychain).
+- `scripts/check_hooks.sh`  lists which hooked classes the base really has (reads ObjC class names with
+  `objc_dump.py --names`); `build.sh` prints it on every build without failing on it. Keep its `HOOKED`
+  list in step with the `%hook` lines.
+- `scripts/patch_duo.sh`  on the verified base IPA: raises the linked SDK to 27.1 if YouTube is below it
+  (`vtool`, the iPhone Duo full-edge layout), prints the Info.plist keys the layout work depends on, and
+  bumps `CFBundleVersion` per run, or iOS won't install a new build over the old one.
+- `scripts/build.sh`   fetch the base IPA (`BASE_IPA_URL`, default the pinned archive.org copy, held to
+  its SHA-1), **verify it**, check the hooks, patch it, `make package`, inject with `cyan`. Output
+  `out/LiquidTube.ipa` (unsigned).
+- `.github/workflows/build.yml`  job `ipa`: the pipeline on macOS runners (unsigned, no secrets); job
+  `sign`: ad-hoc signs it (`fastlane/Fastfile`, match certs from gi-os/ios-certs) as `com.gios.liquidtube`
+  for every registered device, strips app extensions, uploads `LiquidTube-adhoc` encrypted, deletes the
+  unsigned artifact. Never a public release.
+- `scripts/install_link.sh [run-id] [minutes]`  on the Mac mini: serves a run's `LiquidTube-adhoc` as a
+  tap-to-install link (Cloudflare quick tunnel, random path, stops after 20 min). Decrypts with
+  `~/.config/liquidbird/artifact-key.pem` (the same key pair as LiquidBird's). Send Giovanni the link.
+- `scripts/dump_receiver.sh [minutes]`  on the Mac mini: write-only receiver for a diagnostic build's layout
+  dumps behind a quick tunnel; prints the `dump_url` to build with
+  (`gh workflow run build.yml -R gi-os/LiquidTube -f dump_url=<url>`). Dumps land in `/tmp/ltb-dumps`.
+- `scripts/register_link.sh [minutes]`  on the Mac mini: one-time link that captures a new device's UDID;
+  then `gh workflow run build.yml -f udid=<udid> -f device_name=<name>` registers it and re-signs.
+- `scripts/objc_dump.py` / `objc_find.py` / `objc_dis.py`  (shared with the siblings) read class/metadata
+  and disassembly out of the app's executable and frameworks, for finding and confirming class names
+  without FLEX.
+
+## Rules
+- Class names come from the public YouTube tweaks (PoomSmart's YouTubeHeader, YTNoShorts, YouTube Plus,
+  IAmYouTube) and must be confirmed against the pinned base: `check_hooks.sh` in the build log, then FLEX
+  (`build.sh --flex`, or run the workflow with `flex`) or `Debug.x`'s dump for anything unsure. Prefer
+  accessibility labels/identifiers over private class names where it's a view; they survive app updates.
+  Read those tweaks for hook points only; none is copied (YouTube Plus has no license).
+- YouTube's feed and watch page are server-driven elements drawn by Texture (`YTIElementRenderer`,
+  `_ASDisplayView`), not plain UIKit. Change layout only from real frames (the dumps,
+  `scripts/dump_receiver.sh`), never by guessing from screenshots.
+- Guard every iOS 26 API with `if (@available(iOS 26, *))`. Deployment target stays 15.0.
+- Every hook on one of YouTube's classes lives in its own `%group`, `%init`ed in `%ctor` only if
+  `objc_getClass` finds the class (a nil class crashes at launch).
+- No global hooks on `UIView -layoutSubviews`; too hot.
+- Never commit IPAs, decrypted binaries, or signing certs. `.gitignore` covers them. The base IPA is never
+  committed or re-released — `build.sh` fetches it.
+- The repo is public (free macOS minutes), so the signed IPA goes up encrypted (see `install_link.sh`).
+  Signing secrets (synced from gi-os/ios-certs) go only to the `sign` job, which runs no third-party code.
+
+## Commands
+- `make package FINALPACKAGE=1`   builds `packages/*.deb`
+- `./scripts/build.sh`            end to end, output `out/LiquidTube.ipa` (verifies the base IPA first)
+- There's no PR check (not a kit app); validate a branch with
+  `gh workflow run build.yml -R gi-os/LiquidTube --ref <branch>` and watch with `gh run watch`.

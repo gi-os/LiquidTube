@@ -1,0 +1,9 @@
+Package: com.gios.liquidtube
+Name: LiquidTube
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: YouTube with no Shorts and a layout that fits the iPhone Duo
+Maintainer: gi-os
+Author: gi-os
+Section: Tweaks
+Depends: mobilesubstrate
