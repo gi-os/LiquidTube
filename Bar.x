@@ -23,7 +23,13 @@ static const CGFloat LTBPad = 4;
 static const CGFloat LTBCircle = 44;          // search
 static const CGFloat LTBGap = 8;
 static const CGFloat LTBToolRow = 44;
-static const CGFloat LTBSideStatusBottom = 150;   // where the clock and Wi-Fi end in the strip (LiquidBird's measure)
+// Where the toolbar starts, under the status bar's column in the strip. Unfolded the column is the clock
+// and Wi-Fi; on the cover screen the camera sits above them and pushes them down, and at 150 the toolbar ran
+// into the Wi-Fi. Both are read off the reference design's frames (135 and 186), not off the device: the
+// status bar reports itself as a 2pt line there.
+static const CGFloat LTBStatusBottomUnfolded = 138;
+static const CGFloat LTBStatusBottomFolded = 188;
+static const CGFloat LTBDuoWindow = 600;      // wider than the cover screen: unfolded
 
 static NSString *const LTBSubsTabID = @"id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button";
 static NSString *const LTBHomeTabID = @"id.ui.tab.FEwhat_to_watch.button";
@@ -436,7 +442,8 @@ static void LTBSyncBar(UIView *bar) {
     CGFloat railHeight = mine.rail.fittingHeight;
     CGFloat railFoot = search ? CGRectGetMinY(searchFrame) - LTBGap : foot;
     CGRect railFrame = CGRectMake(mid - LTBGlassWidth / 2, railFoot - railHeight, LTBGlassWidth, railHeight);
-    CGFloat statusBottom = [w convertPoint:CGPointMake(0, LTBSideStatusBottom) toView:mine].y;
+    CGFloat statusLine = w.bounds.size.width >= LTBDuoWindow ? LTBStatusBottomUnfolded : LTBStatusBottomFolded;
+    CGFloat statusBottom = [w convertPoint:CGPointMake(0, statusLine) toView:mine].y;
     CGFloat toolHeight = mine.toolbar.fittingHeight;
     CGRect toolFrame = CGRectMake(mid - LTBGlassWidth / 2, MIN(statusBottom, CGRectGetMinY(railFrame) - LTBGap - toolHeight),
                                   LTBGlassWidth, toolHeight);

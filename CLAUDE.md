@@ -39,8 +39,9 @@ screen yet.
 - `LiquidTube.h`   switch keys; runtime-messaging helpers that check a selector's return type first (so a
   dropped or changed selector is a no-op, not a crash). They call `-respondsToSelector:` before reading
   the method: YouTube's protobuf models (`YTI*`) add their accessors lazily.
-- `Shorts.x`       the Shorts removal, four groups: `YTPivotBarView -setRenderer:` (the FEshorts item out of
-  the tab bar's model), `YTIElementRenderer -elementData` (Shorts shelves and cells draw nothing; watch
+- `Shorts.x`       the Shorts removal: `-setRenderer:` on `YTPivotBarView` and the Duo's
+  `YTFloatingPivotBarView` (FEshorts out of the bar's model, and FEuploads with the bar fixes; the Duo's
+  tabs are icon-only renderers), `YTIElementRenderer -elementData` (Shorts shelves and cells draw nothing; watch
   history keeps its Shorts), `YTAsyncCollectionView -cellForItemAtIndexPath:` (the emptied shelf cells
   deleted, so no gap), `YTShortsStartupCoordinatorImpl -evaluateResumeToShorts`
   (`YTShortsStartupCoordinator` before 21.46). `LTBFilterSummary` counts
@@ -50,13 +51,18 @@ screen yet.
   `YTPivotBarViewController`: 52x208, 8pt left of the strip's centre, foot on the bottom safe area; it
   slides off the right edge while a video is open), not `YTPivotBarView`. Ours is one view inside it, over
   it: a glass rail (Home, Subscriptions, You; no Shorts, no Create), a round search button under it, and
-  a glass toolbar of the header's other buttons under the status bar (150pt down). All of it is drawn from
+  a glass toolbar of the header's other buttons under the status bar's column (138pt down unfolded, 188 on
+  the cover screen, where the camera sits above the clock; read off the reference frames). All of it is drawn from
   YouTube's own controls and taps them: `YTPivotBarItemView` (`-pivotIdentifier`, `-selected`, `-doTap`),
   the `YTQTMButton`s in the topmost `YTRightNavigationButtons` (search is
   `id.ui.navigation.search.button`), and for Subscriptions the Home page's "Subs" section tab (a
   `YTTabButton`, `id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button`). YouTube's bar's
   subviews and the header's button row go clear but still lay out. Where the bar isn't vertical in a strip
   (unfolded upright, other devices) YouTube's own stays.
+- `Header.x`       the Home page's section tabs beside the logo: the `YTTabTitlesView` that
+  `YTHeaderContentComboView -enableSubheaderBarWithView:` is handed goes into the `YTHeaderView`, right of
+  `id.youtube.logo`, and the page is never told it has a subheader, so its own inset and scroll sums come
+  out for one row. Only with the side strip, the logo's page and the section tabs; logs what it decided.
 - `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`), after PoomSmart's IAmYouTube
   (MIT; follow its current Tweak.x, not the stale copy in YouTube Plus's repo): the bundle id answered as
   YouTube's to every caller (`NSBundle`, main bundle only; answering only YouTube's own code got Google's

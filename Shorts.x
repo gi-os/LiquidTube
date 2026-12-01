@@ -35,21 +35,25 @@ static void LTBDropShortsTab(id renderer) {
         LTBLog(@"pivot bar: %@ has no itemsArray (%@)", NSStringFromClass([renderer class]), NSStringFromClass([items class]));
         return;
     }
+    // A tab is a pivotBarItemRenderer on an iPhone's bar and a pivotBarIconOnlyItemRenderer on the Duo's
+    // floating one (all four of its tabs). Shorts goes from either; Create (FEuploads) goes with the bar
+    // fixes, as the Home tab list has it.
+    BOOL dropCreate = LTBOn(LTBKeyBar);
     NSMutableArray<NSString *> *seen = [NSMutableArray array];
     for (NSInteger i = (NSInteger)items.count - 1; i >= 0; i--) {
         id supported = items[(NSUInteger)i];
         NSString *identifier = LTBObj(LTBObj(supported, @"pivotBarItemRenderer"), @"pivotIdentifier");
-        if (![identifier isKindOfClass:NSString.class] || !identifier.length) {
-            NSString *iconOnly = LTBObj(LTBObj(supported, @"pivotBarIconOnlyItemRenderer"), @"pivotIdentifier");
-            [seen insertObject:[NSString stringWithFormat:@"(icon %@)", [iconOnly isKindOfClass:NSString.class] && iconOnly.length ? iconOnly : @"?"] atIndex:0];
+        if (![identifier isKindOfClass:NSString.class] || !identifier.length)
+            identifier = LTBObj(LTBObj(supported, @"pivotBarIconOnlyItemRenderer"), @"pivotIdentifier");
+        if (![identifier isKindOfClass:NSString.class] || !identifier.length) { [seen insertObject:@"?" atIndex:0]; continue; }
+        if ([identifier isEqualToString:@"FEshorts"] || (dropCreate && [identifier isEqualToString:@"FEuploads"])) {
+            [items removeObjectAtIndex:(NSUInteger)i];
+            sTabs++;
             continue;
         }
         [seen insertObject:identifier atIndex:0];
-        if (![identifier isEqualToString:@"FEshorts"]) continue;
-        [items removeObjectAtIndex:(NSUInteger)i];
-        sTabs++;
     }
-    LTBLog(@"pivot bar items: %@ (shorts removed so far: %lu)", [seen componentsJoinedByString:@", "], (unsigned long)sTabs);
+    LTBLog(@"pivot bar items kept: %@ (removed so far: %lu)", [seen componentsJoinedByString:@", "], (unsigned long)sTabs);
 }
 
 %group ShortsTab
