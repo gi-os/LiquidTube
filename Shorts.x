@@ -109,7 +109,18 @@ static BOOL LTBIsShortsCell(UICollectionViewCell *cell) {
 
 // MARK: - 4. Starting up in Shorts
 
+// YTShortsStartupCoordinatorImpl in 21.46; YTShortsStartupCoordinator before the rename.
 %group ShortsStartup
+%hook YTShortsStartupCoordinatorImpl
+- (id)evaluateResumeToShorts {
+    if (!sHideShorts) return %orig;
+    sResumes++;
+    return nil;
+}
+%end
+%end
+
+%group ShortsStartupOlder
 %hook YTShortsStartupCoordinator
 - (id)evaluateResumeToShorts {
     if (!sHideShorts) return %orig;
@@ -127,6 +138,8 @@ static BOOL LTBIsShortsCell(UICollectionViewCell *cell) {
     if (objc_getClass("YTPivotBarView")) { %init(ShortsTab); } else [missing addObject:@"YTPivotBarView"];
     if (objc_getClass("YTIElementRenderer")) { %init(ShortsElements); } else [missing addObject:@"YTIElementRenderer"];
     if (objc_getClass("YTAsyncCollectionView")) { %init(ShortsCells); } else [missing addObject:@"YTAsyncCollectionView"];
-    if (objc_getClass("YTShortsStartupCoordinator")) { %init(ShortsStartup); } else [missing addObject:@"YTShortsStartupCoordinator"];
+    if (objc_getClass("YTShortsStartupCoordinatorImpl")) { %init(ShortsStartup); }
+    else if (objc_getClass("YTShortsStartupCoordinator")) { %init(ShortsStartupOlder); }
+    else [missing addObject:@"YTShortsStartupCoordinatorImpl"];
     LTBLog(@"shorts hooks: %@", missing.count ? [@"missing " stringByAppendingString:[missing componentsJoinedByString:@", "]] : @"all found");
 }

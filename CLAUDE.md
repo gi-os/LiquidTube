@@ -41,7 +41,8 @@ screen yet.
 - `Shorts.x`       the Shorts removal, four groups: `YTPivotBarView -setRenderer:` (the FEshorts item out of
   the tab bar's model), `YTIElementRenderer -elementData` (Shorts shelves and cells draw nothing; watch
   history keeps its Shorts), `YTAsyncCollectionView -cellForItemAtIndexPath:` (the emptied shelf cells
-  deleted, so no gap), `YTShortsStartupCoordinator -evaluateResumeToShorts`. `LTBFilterSummary` counts
+  deleted, so no gap), `YTShortsStartupCoordinatorImpl -evaluateResumeToShorts`
+  (`YTShortsStartupCoordinator` before 21.46). `LTBFilterSummary` counts
   what each has done, for the layout copy.
 - `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`): YouTube's own reads of the
   bundle id answered with the genuine one (only for callers inside the app bundle; system frameworks
@@ -58,9 +59,11 @@ screen yet.
   cryptid restored) hashes to the code directory, every sealed resource is unchanged and nothing unsealed was added. The
   decrypted `__TEXT` itself can't be checked (Apple hashed it encrypted). `build.sh` runs it; it needs
   macOS (`/usr/bin/openssl`, the system root keychain).
-- `scripts/check_hooks.sh`  lists which hooked classes the base really has (reads ObjC class names with
-  `objc_dump.py --names`); `build.sh` prints it on every build without failing on it. Keep its `HOOKED`
-  list in step with the `%hook` lines.
+- `scripts/check_hooks.sh`  says which hooked classes and methods the base really has (ObjC metadata, via
+  `objc_dump.py --names` and `objc_find.py`); `build.sh` prints it on every build without failing on it.
+  Keep its `HOOKED` and `METHODS` lists in step with the `%hook` lines. The workflow inputs `find_classes`
+  and `find_selectors` (regexes) also list matching class names and method implementers in the build log:
+  class discovery without the IPA on this machine.
 - `scripts/patch_duo.sh`  on the verified base IPA: raises the linked SDK to 27.1 if YouTube is below it
   (`vtool`, the iPhone Duo full-edge layout), prints the Info.plist keys the layout work depends on, and
   bumps `CFBundleVersion` per run, or iOS won't install a new build over the old one.

@@ -8,13 +8,15 @@
 # Class discovery without FLEX, names only: LTB_FIND_CLASSES=<regex> also lists the class names matching
 # it, and LTB_FIND_SELECTORS=<regex> the classes implementing matching methods (scripts/objc_find.py).
 set -euo pipefail
-HOOKED="YTPivotBarView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinator
-_ASCollectionViewCell YTReelShelfCell
-YTVersionUtils GCKBUtils GPCDeviceInfo OGLBundle GVROverlayView OGLPhenotypeFlagServiceImpl APMAEU
+HOOKED="YTPivotBarView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
+_ASCollectionViewCell
+YTVersionUtils GCKBUtils GPCDeviceInfo OGLBundle GVROverlayView APMAEU
 GULAppEnvironmentUtil SSOConfiguration SSOKeychainHelper SSOKeychainCore"
+# Names from older YouTube versions, still hooked if present; their absence isn't a problem.
+OLDER="YTShortsStartupCoordinator YTReelShelfCell OGLPhenotypeFlagServiceImpl"
 METHODS="YTPivotBarView -setRenderer:
 YTIElementRenderer -elementData
-YTShortsStartupCoordinator -evaluateResumeToShorts
+YTShortsStartupCoordinatorImpl -evaluateResumeToShorts
 YTVersionUtils +appName
 YTVersionUtils +appID
 GCKBUtils +appIdentifier
@@ -48,26 +50,34 @@ done
 echo "check_hooks: $(wc -l < "$WORK/names.txt" | tr -d ' ') class names read from ${#BINS[@]} binaries"
 
 missing=0
+where_is() { awk -F'\t' -v c="$1" '$2 == c { print $1; exit }' "$WORK/names.txt"; }
 for cls in $HOOKED; do
-  where="$(awk -F'\t' -v c="$cls" '{ n=$2; sub(/^[ \t]+/, "", n); sub(/[ \t].*$/, "", n); if (n == c) { print $1; exit } }' "$WORK/names.txt")"
+  where="$(where_is "$cls")"
   if [[ -n "$where" ]]; then echo "found   $cls in $where"; else echo "MISSING $cls"; missing=1; fi
 done
+for cls in $OLDER; do
+  where="$(where_is "$cls")"
+  if [[ -n "$where" ]]; then echo "found   $cls in $where (older name)"; else echo "absent  $cls (older name)"; fi
+done
 
-# The methods: one metadata read per binary for all the classes at once, then each pair looked up in it.
-CLASSES_RE="^($(awk '{print $1}' <<<"$METHODS" | sort -u | paste -sd'|' -))\$"
+# The methods: one read per binary for all the selectors at once (objc_find.py, which prints
+# "class <name> <selector>" for an instance method and "class <name> +<selector>" for a class method),
+# then each pair is looked up in it. A method that only a category supplies shows as "category ...", and
+# objc_find doesn't say which class the category is on, so that case is reported as unsure.
+SELECTORS_RE="^($(awk '{print substr($2, 2)}' <<<"$METHODS" | sort -u | paste -sd'|' -))\$"
 : > "$WORK/methods.txt"
 for bin in "${BINS[@]}"; do
   [[ -f "$bin" ]] || continue
-  python3 -I "$HERE/objc_dump.py" "$bin" "$CLASSES_RE" 2>/dev/null >> "$WORK/methods.txt" || true
+  python3 -I "$HERE/objc_find.py" "$bin" "$SELECTORS_RE" >> "$WORK/methods.txt" 2>"$WORK/find.err" ||
+    echo "check_hooks: objc_find stopped early on $(basename "$bin"): $(tail -1 "$WORK/find.err")"
 done
 while read -r cls sel; do
   [[ -n "$cls" ]] || continue
-  # objc_dump prints "== class X" / "== category C on X", then "  + name  types" / "  - name  types".
-  if awk -v c="$cls" -v sign="${sel:0:1}" -v name="${sel:1}" '
-       /^== / { cur = $NF; next }
-       cur == c && $1 == sign && $2 == name { hit = 1; exit }
-       END { exit !hit }' "$WORK/methods.txt"; then
+  name="${sel:1}"; shown="$name"; [[ "${sel:0:1}" == "+" ]] && shown="+$name"
+  if awk -v c="$cls" -v m="$shown" '$1 == "class" && $2 == c && $3 == m { hit = 1; exit } END { exit !hit }' "$WORK/methods.txt"; then
     echo "found   $cls $sel"
+  elif awk -v m="$name" '$1 == "category" && $3 == m { hit = 1; exit } END { exit !hit }' "$WORK/methods.txt"; then
+    echo "unsure  $cls $sel (not in the class itself; some category implements a method of that name)"
   else
     echo "MISSING $cls $sel"; missing=1
   fi
