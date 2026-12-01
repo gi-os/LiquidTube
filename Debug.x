@@ -3,11 +3,13 @@
 #import "DumpURL.h"   // written by scripts/build.sh only for a diagnostic build (LTB_DUMP_URL); never committed
 #endif
 
-// Working on LiquidTube without FLEX: press and hold anywhere with FOUR fingers and the window's view and
-// view-controller hierarchies are copied to the pasteboard, for Giovanni to paste to Claude. Classes,
-// frames, hidden/alpha, accessibility identifiers and control labels only; cells are listed by class
-// without their contents, so no video titles, comments or account details are copied. The copy also
-// carries what LiquidTube has hidden so far (Shorts.x) and its log lines.
+// Working on LiquidTube without FLEX: the window's view and view-controller hierarchies as text. Classes,
+// frames, hidden/alpha, accessibility identifiers, and the first 40 characters of the label of each
+// control or accessibility element, inside cells too (that's where the feed's shelves and the watch
+// page's buttons are), so a dump holds snippets of what was on screen: video titles, channel names. It
+// stays in the app's own Documents until scripts/pull_dumps.sh copies it to the Mac over USB, or a
+// four-finger long press copies it to the pasteboard. It also carries what LiquidTube has hidden so far
+// (Shorts.x) and its log lines.
 
 static NSMutableArray<NSArray *> *LTBLogLines(void) {
     static NSMutableArray *lines;
@@ -31,7 +33,7 @@ static NSString *LTBPad(NSInteger depth) {
 }
 
 static void LTBDumpView(UIView *v, NSInteger depth, NSMutableString *out, NSInteger *lines) {
-    if (*lines >= 1500) return;
+    if (*lines >= 4000) return;
     (*lines)++;
     [out appendFormat:@"%@%@ %@", LTBPad(depth), NSStringFromClass(v.class), NSStringFromCGRect(v.frame)];
     if (v.hidden) [out appendString:@" hidden"];
@@ -48,7 +50,8 @@ static void LTBDumpView(UIView *v, NSInteger depth, NSMutableString *out, NSInte
     if (!cell && ([v isKindOfClass:UIControl.class] || v.isAccessibilityElement) && v.accessibilityLabel.length)
         [out appendFormat:@" label=%@", [v.accessibilityLabel substringToIndex:MIN(v.accessibilityLabel.length, (NSUInteger)40)]];
     [out appendString:@"\n"];
-    if (depth >= 45 || cell) return;
+    // Cells are gone into as well: the feed's shelves and the watch page's actions live inside them.
+    if (depth >= 60) return;
     for (UIView *s in v.subviews) LTBDumpView(s, depth + 1, out, lines);
 }
 
