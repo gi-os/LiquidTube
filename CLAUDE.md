@@ -54,8 +54,8 @@ screen yet.
 - `LiquidTube.plist`  bundle filter (`com.google.ios.youtube`).
 - `scripts/verify_ipa.py`  the trust gate: the base IPA is a decrypted build from a stranger's archive.org
   upload, so before anything is injected this checks it's still Apple's — every Mach-O carries its App
-  Store CMS signature chained to Apple Root CA, every unencrypted page (and the header, cryptid restored)
-  hashes to the code directory, every sealed resource is unchanged and nothing unsealed was added. The
+  Store CMS signature chained to Apple Root CA, every unencrypted page (and the header, as it stands or with
+  cryptid restored) hashes to the code directory, every sealed resource is unchanged and nothing unsealed was added. The
   decrypted `__TEXT` itself can't be checked (Apple hashed it encrypted). `build.sh` runs it; it needs
   macOS (`/usr/bin/openssl`, the system root keychain).
 - `scripts/check_hooks.sh`  lists which hooked classes the base really has (reads ObjC class names with

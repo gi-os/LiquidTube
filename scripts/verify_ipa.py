@@ -4,11 +4,12 @@
 # injected into it this checks how much of it is still Apple's build: every Mach-O in the app and its
 # frameworks carries its App Store signature (a CMS by "Apple iPhone OS Application Signing" over the code
 # directory, chained to Apple Root CA); every page outside the FairPlay-encrypted range hashes to what that
-# code directory says, the header too once its cryptid is put back to 1 (so no load command, such as an
-# extra dylib, was added); and every resource the bundles seal (CodeResources, itself sealed by the code
-# directory) is there unchanged, with nothing unsealed added. What it can't see: Apple hashed the encrypted
-# pages, so the decrypted code itself (__TEXT) has nothing to compare against. App extensions are skipped:
-# the sign job strips them. Exits non-zero, naming what differs.
+# code directory says, the header too, as it stands or once its cryptid is put back to 1 (so no load
+# command, such as an extra dylib, was added), and a binary that shipped unencrypted has every page
+# checked; and every resource the bundles seal (CodeResources, itself sealed by the code directory) is
+# there unchanged, with nothing unsealed added. What it can't see: Apple hashed the encrypted pages, so the
+# decrypted code itself (__TEXT) has nothing to compare against. App extensions are skipped: the sign job
+# strips them. Exits non-zero, naming what differs.
 import hashlib
 import os
 import plistlib
@@ -116,29 +117,35 @@ def check_macho(name, data, root, tmp):
         if htype not in HASHES:
             fail(f"{name}: unknown hash type {htype}")
         page = 1 << page_log if page_log else limit
-        encrypted, patched = range(0), {}
+        def matches(i, content):
+            h = HASHES[htype]()
+            h.update(content)
+            return h.digest()[:hsize] == cd[hash_off + i * hsize:hash_off + (i + 1) * hsize]
+
+        encrypted, patched, note = range(0), {}, ""
         if crypt:
             lc, cryptoff, cryptsize, cryptid = crypt
             if cryptid != 0:
                 fail(f"{name}: still encrypted (cryptid {cryptid})")
             if cryptoff % page or cryptsize % page:
                 fail(f"{name}: encrypted range isn't page aligned")
-            encrypted = range(cryptoff // page, (cryptoff + cryptsize) // page)
-            # Apple hashed the header with cryptid 1, as it ships.
+            note = f"; cryptoff {cryptoff}, cryptsize {cryptsize}"
             first = lc // page
-            pg = bytearray(m[first * page:(first + 1) * page])
-            struct.pack_into("<I", pg, lc + 16 - first * page, 1)
-            patched[first] = bytes(pg)
-        bad = []
-        for i in range(ncode):
-            if i in encrypted:
-                continue
-            h = HASHES[htype]()
-            h.update(patched.get(i, m[i * page:min((i + 1) * page, limit)]))
-            if h.digest()[:hsize] != cd[hash_off + i * hsize:hash_off + (i + 1) * hsize]:
-                bad.append(i)
+            if matches(first, m[first * page:min((first + 1) * page, limit)]):
+                # The header is Apple's as it stands, cryptid 0 and all: this one shipped unencrypted (a
+                # small support dylib), so Apple hashed its code in the clear and every page is checked.
+                note += ", shipped unencrypted"
+            else:
+                # Apple hashed the header with cryptid 1, as it ships, and the code encrypted.
+                encrypted = range(cryptoff // page, (cryptoff + cryptsize) // page)
+                pg = bytearray(m[first * page:(first + 1) * page])
+                struct.pack_into("<I", pg, lc + 16 - first * page, 1)
+                patched[first] = bytes(pg)
+        bad = [i for i in range(ncode) if i not in encrypted
+               and not matches(i, patched.get(i, m[i * page:min((i + 1) * page, limit)]))]
         if bad:
-            fail(f"{name}: {len(bad)} page(s) outside the encrypted code differ from Apple's (first at page {bad[0]})")
+            fail(f"{name}: {len(bad)} page(s) outside the encrypted code differ from Apple's "
+                 f"(first at page {bad[0]}{note})")
         specials = {-s: cd[hash_off - s * hsize:hash_off - (s - 1) * hsize] for s in range(1, nspecial + 1)}
         hasher = (HASHES[htype], hsize)
     return specials, hasher
