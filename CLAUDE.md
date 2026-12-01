@@ -44,14 +44,17 @@ screen yet.
   deleted, so no gap), `YTShortsStartupCoordinatorImpl -evaluateResumeToShorts`
   (`YTShortsStartupCoordinator` before 21.46). `LTBFilterSummary` counts
   what each has done, for the layout copy.
-- `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`): YouTube's own reads of the
-  bundle id answered with the genuine one (only for callers inside the app bundle; system frameworks
-  still see the signed id), Google's SDK identity getters, the SSO keychain group replaced with the one
-  this copy really has, and a Documents folder standing in for the app group. Not a toggle.
-- `Debug.x`        four-finger long press (three is the Duo's system copy/paste) copies the view/VC
-  hierarchy, the bar and player frames in window coordinates and the filter tally to the pasteboard. A
-  diagnostic build (workflow input `dump_url`) also POSTs that dump to `scripts/dump_receiver.sh` on the
-  Mac mini at launch and whenever the window shape or the screen on top changes. Defines `LTBLog`.
+- `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`), after PoomSmart's IAmYouTube
+  (MIT; follow its current Tweak.x, not the stale copy in YouTube Plus's repo): the bundle id answered as
+  YouTube's to every caller (`NSBundle`, main bundle only; answering only YouTube's own code got Google's
+  "can't confirm that it's safe" at sign-in), Google's SDK identity getters, `SSOClientLogin`'s source
+  string, the SSO keychain group replaced with the one this copy really has, a Documents folder standing in
+  for the app group, and `YTHotConfig`'s encoded-hacks context off. Not a toggle.
+- `Debug.x`        the layout dump: view/VC hierarchy, the bar and player frames in window coordinates,
+  the filter tally and `LTBLog`'s lines. Written to `Documents/LiquidTube/dumps/NNN-reason.txt` at launch
+  and whenever the screen changes (emptied each launch; `scripts/pull_dumps.sh` reads them over USB), and
+  copied to the pasteboard by a four-finger long press (three is the Duo's system copy/paste). A
+  diagnostic build (workflow input `dump_url`) also POSTs it to `scripts/dump_receiver.sh` on the Mac mini.
 - `LiquidTube.plist`  bundle filter (`com.google.ios.youtube`).
 - `scripts/verify_ipa.py`  the trust gate: the base IPA is a decrypted build from a stranger's archive.org
   upload, so before anything is injected this checks it's still Apple's — every Mach-O carries its App
@@ -61,9 +64,9 @@ screen yet.
   macOS (`/usr/bin/openssl`, the system root keychain).
 - `scripts/check_hooks.sh`  says which hooked classes and methods the base really has (ObjC metadata, via
   `objc_dump.py --names` and `objc_find.py`); `build.sh` prints it on every build without failing on it.
-  Keep its `HOOKED` and `METHODS` lists in step with the `%hook` lines. The workflow inputs `find_classes`
-  and `find_selectors` (regexes) also list matching class names and method implementers in the build log:
-  class discovery without the IPA on this machine.
+  Keep its `HOOKED` and `METHODS` lists in step with the `%hook` lines. The workflow inputs `find_classes`,
+  `find_selectors` and `dump_classes` (regexes) also list matching class names, method implementers and
+  full method lists in the build log: class discovery without the IPA on this machine.
 - `scripts/patch_duo.sh`  on the verified base IPA: raises the linked SDK to 27.1 if YouTube is below it
   (`vtool`, the iPhone Duo full-edge layout), prints the Info.plist keys the layout work depends on, and
   bumps `CFBundleVersion` per run, or iOS won't install a new build over the old one.
@@ -85,6 +88,8 @@ screen yet.
   (LiquidBird's pair, `artifact-key.pub.pem`), the MacBook with `~/.config/liquidtube/artifact-key.pem`
   (`artifact-key.laptop.pub.pem`). A private key never leaves its Mac; a new Mac gets its own pair and a
   line in the workflow's encrypt step.
+- `scripts/pull_dumps.sh [dest]`  on the MacBook: copies the layout dumps off the plugged-in iPhone into
+  `out/dumps/<time>/`. How layout work gets its real frames: ask Giovanni to open the screens, then pull.
 - `scripts/dump_receiver.sh [minutes]`  on the Mac mini: write-only receiver for a diagnostic build's layout
   dumps behind a quick tunnel; prints the `dump_url` to build with
   (`gh workflow run build.yml -R gi-os/LiquidTube -f dump_url=<url>`). Dumps land in `/tmp/ltb-dumps`.

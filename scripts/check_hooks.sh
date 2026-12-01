@@ -7,11 +7,12 @@
 # step with the %hook lines in the .x files.
 # Class discovery without FLEX, names only: LTB_FIND_CLASSES=<regex> also lists the class names matching
 # it, and LTB_FIND_SELECTORS=<regex> the classes implementing matching methods (scripts/objc_find.py).
+# LTB_DUMP_CLASSES=<regex> prints the full method lists of the classes matching it (scripts/objc_dump.py).
 set -euo pipefail
 HOOKED="YTPivotBarView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
 _ASCollectionViewCell
 YTVersionUtils GCKBUtils GPCDeviceInfo OGLBundle GVROverlayView APMAEU
-GULAppEnvironmentUtil SSOConfiguration SSOKeychainHelper SSOKeychainCore"
+GULAppEnvironmentUtil SSOConfiguration SSOClientLogin SSOKeychainHelper SSOKeychainCore YTHotConfig"
 # Names from older YouTube versions, still hooked if present; their absence isn't a problem.
 OLDER="YTShortsStartupCoordinator YTReelShelfCell OGLPhenotypeFlagServiceImpl"
 METHODS="YTPivotBarView -setRenderer:
@@ -26,6 +27,8 @@ GVROverlayView +appName
 APMAEU +isFAS
 GULAppEnvironmentUtil +isFromAppStore
 SSOConfiguration -initWithClientID:supportedAccountServices:
+SSOClientLogin +defaultSourceString
+YTHotConfig -clientInfraClientConfigIosEnableFillingEncodedHacksInnertubeContext
 SSOKeychainHelper +accessGroup
 SSOKeychainHelper +sharedAccessGroup"
 # SSOKeychainCore's +accessGroup/+sharedAccessGroup (sign-in before YouTube 18.13) are hooked too but gone
@@ -95,6 +98,13 @@ if [[ -n "${LTB_FIND_SELECTORS:-}" ]]; then
   for bin in "${BINS[@]}"; do
     [[ -f "$bin" ]] || continue
     python3 -I "$HERE/objc_find.py" "$bin" "$LTB_FIND_SELECTORS" 2>/dev/null | head -300 | sed 's/^/  /' || true
+  done
+fi
+if [[ -n "${LTB_DUMP_CLASSES:-}" ]]; then
+  echo "methods of classes matching $LTB_DUMP_CLASSES:"
+  for bin in "${BINS[@]}"; do
+    [[ -f "$bin" ]] || continue
+    python3 -I "$HERE/objc_dump.py" "$bin" "$LTB_DUMP_CLASSES" 2>/dev/null | head -1500 | sed 's/^/  /' || true
   done
 fi
 exit $missing

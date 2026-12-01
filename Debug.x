@@ -110,6 +110,33 @@ static NSString *LTBDumpText(UIWindow *w) {
     return out;
 }
 
+// Dumps as files too: Documents/LiquidTube/dumps/NNN-reason.txt in the app's own container, which a Mac
+// reads over USB (scripts/pull_dumps.sh): no pasting, no tunnel. Emptied at each launch, at most 120 a
+// launch. Off with `liquidtube_dump_files` set to NO.
+static NSURL *LTBDumpDirectory(void) {
+    static NSURL *directory;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *documents = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+        NSURL *d = [[documents URLByAppendingPathComponent:@"LiquidTube" isDirectory:YES]
+                    URLByAppendingPathComponent:@"dumps" isDirectory:YES];
+        if (!d) return;
+        [fm removeItemAtURL:d error:nil];
+        if ([fm createDirectoryAtURL:d withIntermediateDirectories:YES attributes:nil error:nil]) directory = d;
+    });
+    return directory;
+}
+
+static void LTBWriteDump(NSString *reason, NSString *text) {
+    static NSUInteger written;
+    if (!text.length || written >= 120 || !LTBOn(LTBKeyDumpFiles)) return;
+    NSURL *directory = LTBDumpDirectory();
+    if (!directory) return;
+    NSString *name = [NSString stringWithFormat:@"%03lu-%@.txt", (unsigned long)written++, reason];
+    [text writeToURL:[directory URLByAppendingPathComponent:name] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 @interface LTBDumper : NSObject
 + (instancetype)shared;
 - (void)pressed:(UILongPressGestureRecognizer *)g;
@@ -128,6 +155,7 @@ static NSString *LTBDumpText(UIWindow *w) {
     UIWindow *w = (UIWindow *)g.view;
     NSString *out = LTBDumpText(w);
     UIPasteboard.generalPasteboard.string = out;
+    LTBWriteDump(@"manual", out);
 
     UIViewController *top = w.rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
@@ -169,12 +197,9 @@ static UIWindow *LTBEachWindow(void (^body)(UIWindow *)) {
 #ifdef LTB_DUMP_URL
 #import <Network/Network.h>
 
-// Diagnostic builds only: send the dump to Giovanni's Mac mini (scripts/dump_receiver.sh) whenever the
-// window's shape or the screen on top changes (launch, fold/unfold, rotation, another tab, a profile), so
-// the Duo layout can be fixed from real frames without anyone pasting anything. At most one every 8s and
-// 60 per launch. Sent over Network.framework, not NSURLSession (kept from LiquidTok, where the app's own
-// network stack swallowed the reports), and started from the tweak's constructor and app activation as
-// well as -becomeKeyWindow, in case the app's window never reaches it.
+// Diagnostic builds only: the dump also goes to Giovanni's Mac mini (scripts/dump_receiver.sh), at most 60
+// a launch. Sent over Network.framework, not NSURLSession (kept from LiquidTok, where the app's own
+// network stack swallowed the reports).
 static void LTBPost(NSString *reason, NSData *body) {
     static dispatch_queue_t queue;
     static NSURL *url;
@@ -212,52 +237,72 @@ static void LTBPost(NSString *reason, NSData *body) {
     nw_connection_start(connection);
 }
 
-static NSString *LTBShape(UIWindow *w) {
-    NSMutableString *shape = [NSMutableString stringWithFormat:@"%@ h%ld v%ld", NSStringFromCGRect(w.bounds),
-                              (long)w.traitCollection.horizontalSizeClass, (long)w.traitCollection.verticalSizeClass];
-    UIViewController *vc = w.rootViewController;
-    for (int depth = 0; vc && depth < 12; depth++) {
-        [shape appendFormat:@">%@", NSStringFromClass(vc.class)];
-        UIViewController *next = vc.presentedViewController;
-        id side = next ? nil : LTBObj(vc, @"secondaryViewController");   // a split container's side column, if there is one
-        if ([side isKindOfClass:UIViewController.class])
-            [shape appendFormat:@"[side %@ state %lld]", NSStringFromClass([side class]), LTBInt(vc, @"state")];
-        if (!next) next = LTBObj(vc, @"selectedViewController");
-        if (!next && [vc isKindOfClass:UINavigationController.class]) next = ((UINavigationController *)vc).topViewController;
-        if (!next) next = LTBObj(vc, @"primaryViewController");          // ...and its main column
-        vc = [next isKindOfClass:UIViewController.class] ? next : nil;
+#endif
+
+// What's on screen as one line: the window's size and size classes, then the view controllers whose views
+// are in the window, four levels down, and anything presented. When it changes, the screen changed.
+static void LTBShapeOf(UIViewController *vc, int depth, NSMutableString *shape) {
+    if (!vc || depth > 4) return;
+    [shape appendFormat:@">%@", NSStringFromClass(vc.class)];
+    NSUInteger listed = 0;
+    for (UIViewController *child in vc.childViewControllers) {
+        if (!child.viewIfLoaded.window) continue;
+        if (listed++ >= 12) break;
+        [shape appendString:@"("];
+        LTBShapeOf(child, depth + 1, shape);
+        [shape appendString:@")"];
     }
+    UIViewController *presented = vc.presentedViewController;
+    if (presented && presented.presentingViewController == vc) {
+        [shape appendString:@"^"];
+        LTBShapeOf(presented, depth + 1, shape);
+    }
+}
+
+static NSString *LTBShape(UIWindow *w) {
+    NSMutableString *shape = [NSMutableString stringWithFormat:@"%@ h%ld v%ld ", NSStringFromCGRect(w.bounds),
+                              (long)w.traitCollection.horizontalSizeClass, (long)w.traitCollection.verticalSizeClass];
+    LTBShapeOf(w.rootViewController, 0, shape);
     return shape;
 }
 
+// The dump, whenever the window's shape or the screen on top changes (launch, fold/unfold, rotation,
+// another tab, a video opened): to a file every time, and on a diagnostic build to the Mac mini too. At
+// most one every 4s. Started from the tweak's constructor and app activation as well as -becomeKeyWindow,
+// in case the app's window never reaches it.
 static void LTBStartAutoDump(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+#ifdef LTB_DUMP_URL
         NSDictionary *info = NSBundle.mainBundle.infoDictionary;
         LTBPost(@"hello", [[NSString stringWithFormat:@"hello: LiquidTube diagnostic build %@, iOS %@, designCompat %@\n",
-                           info[@"CFBundleVersion"], UIDevice.currentDevice.systemVersion,
-                           info[@"UIDesignRequiresCompatibility"]] dataUsingEncoding:NSUTF8StringEncoding]);
+                            info[@"CFBundleVersion"], UIDevice.currentDevice.systemVersion,
+                            info[@"UIDesignRequiresCompatibility"]] dataUsingEncoding:NSUTF8StringEncoding]);
+#endif
         static NSString *last;
-        static int sent;
+        static int dumped;
         dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
-                                  (uint64_t)(8 * NSEC_PER_SEC), (uint64_t)NSEC_PER_SEC);
+                                  (uint64_t)(4 * NSEC_PER_SEC), (uint64_t)NSEC_PER_SEC);
         dispatch_source_set_event_handler(t, ^{
-            if (sent >= 60 || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            if (dumped >= 120 || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             UIWindow *w = LTBEachWindow(^(UIWindow *win) { LTBAttachDumpGesture(win); });
             if (!w) return;
             NSString *shape = LTBShape(w);
             if ([shape isEqualToString:last]) return;
             NSString *reason = last ? @"change" : @"launch";
             last = shape;
-            sent++;
-            LTBPost(reason, [LTBDumpText(w) dataUsingEncoding:NSUTF8StringEncoding]);
+            dumped++;
+            NSString *text = [NSString stringWithFormat:@"shape %@\n%@", shape, LTBDumpText(w)];
+            LTBWriteDump(reason, text);
+#ifdef LTB_DUMP_URL
+            if (dumped <= 60) LTBPost(reason, [text dataUsingEncoding:NSUTF8StringEncoding]);
+#endif
         });
         dispatch_resume(t);
         objc_setAssociatedObject(UIApplication.sharedApplication, &once, t, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     });
 }
-#endif
 
 %hook UIWindow
 - (void)becomeKeyWindow {
@@ -272,11 +317,7 @@ static void LTBStartAutoDump(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         LTBEachWindow(^(UIWindow *win) { LTBAttachDumpGesture(win); });
-#ifdef LTB_DUMP_URL
         LTBStartAutoDump();
-#endif
     }];
-#ifdef LTB_DUMP_URL
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ LTBStartAutoDump(); });
-#endif
 }

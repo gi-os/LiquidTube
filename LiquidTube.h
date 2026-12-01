@@ -5,8 +5,9 @@
 // LiquidTube's switches, in the standard defaults. On unless turned off with a defaults write (there is
 // no settings screen yet). Read once at launch.
 #define LTBKeyShorts  @"liquidtube_hide_shorts"   // the Shorts tab, Shorts shelves and cells, starting up in Shorts
+#define LTBKeyDumpFiles @"liquidtube_dump_files" // Debug.x writes each layout dump into Documents/LiquidTube/dumps
 
-BOOL LTBOn(NSString *key);                                       // Shorts.x, read at launch
+BOOL LTBOn(NSString *key);                                       // Shorts.x
 void LTBLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);     // Debug.x: shown in the layout copy
 NSString *LTBFilterSummary(void);                                // Shorts.x: what's been hidden so far
 

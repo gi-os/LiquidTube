@@ -30,6 +30,10 @@ on:
         description: Also list the base's classes implementing methods matching this regex
         type: string
         default: ""
+      dump_classes:
+        description: Also print the full method lists of the base's classes matching this regex
+        type: string
+        default: ""
   push:
     branches: [main]
 
@@ -46,6 +50,7 @@ jobs:
       LTB_DUMP_URL: ${{ inputs.dump_url }}
       LTB_FIND_CLASSES: ${{ inputs.find_classes }}
       LTB_FIND_SELECTORS: ${{ inputs.find_selectors }}
+      LTB_DUMP_CLASSES: ${{ inputs.dump_classes }}
     steps:
       - name: Keep the diagnostic URL out of the log
         if: ${{ inputs.dump_url != '' }}

@@ -15,7 +15,7 @@ static BOOL sHideShorts = YES;
 static NSUInteger sTabs, sElements, sCells, sResumes;
 
 BOOL LTBOn(NSString *key) {
-    return [key isEqualToString:LTBKeyShorts] ? sHideShorts : NO;
+    return [key isEqualToString:LTBKeyShorts] ? sHideShorts : [NSUserDefaults.standardUserDefaults boolForKey:key];
 }
 
 NSString *LTBFilterSummary(void) {
@@ -31,15 +31,25 @@ NSString *LTBFilterSummary(void) {
 // FEsubscriptions, FElibrary). Dropping the Shorts item here leaves the bar to lay out the rest itself.
 static void LTBDropShortsTab(id renderer) {
     NSMutableArray *items = LTBObj(renderer, @"itemsArray");
-    if (![items isKindOfClass:NSMutableArray.class]) return;
+    if (![items isKindOfClass:NSMutableArray.class]) {
+        LTBLog(@"pivot bar: %@ has no itemsArray (%@)", NSStringFromClass([renderer class]), NSStringFromClass([items class]));
+        return;
+    }
+    NSMutableArray<NSString *> *seen = [NSMutableArray array];
     for (NSInteger i = (NSInteger)items.count - 1; i >= 0; i--) {
-        id item = LTBObj(items[(NSUInteger)i], @"pivotBarItemRenderer");
-        NSString *identifier = LTBObj(item, @"pivotIdentifier");
-        if (![identifier isKindOfClass:NSString.class] || ![identifier isEqualToString:@"FEshorts"]) continue;
+        id supported = items[(NSUInteger)i];
+        NSString *identifier = LTBObj(LTBObj(supported, @"pivotBarItemRenderer"), @"pivotIdentifier");
+        if (![identifier isKindOfClass:NSString.class] || !identifier.length) {
+            NSString *iconOnly = LTBObj(LTBObj(supported, @"pivotBarIconOnlyItemRenderer"), @"pivotIdentifier");
+            [seen insertObject:[NSString stringWithFormat:@"(icon %@)", [iconOnly isKindOfClass:NSString.class] && iconOnly.length ? iconOnly : @"?"] atIndex:0];
+            continue;
+        }
+        [seen insertObject:identifier atIndex:0];
+        if (![identifier isEqualToString:@"FEshorts"]) continue;
         [items removeObjectAtIndex:(NSUInteger)i];
         sTabs++;
-        LTBLog(@"shorts tab removed (%lu left)", (unsigned long)items.count);
     }
+    LTBLog(@"pivot bar items: %@ (shorts removed so far: %lu)", [seen componentsJoinedByString:@", "], (unsigned long)sTabs);
 }
 
 %group ShortsTab
@@ -56,9 +66,28 @@ static void LTBDropShortsTab(id renderer) {
 // Feeds are lists of YTIElementRenderer (server-driven "elements"). Its description names the template it
 // draws; the Shorts ones are shorts_shelf.eml (a shelf), shorts_video_cell.eml (one Short in a grid or in
 // search) and the "Shorts" shelf header. Watch history keeps its Shorts: it's a record, not a feed.
+// What the feed's elements call themselves goes in the log too, so a renamed template shows up in the
+// layout copy: the first few of any kind, and anything with "short" in it (60 characters of each, no more).
+static void LTBNoteElement(NSString *d) {
+    static NSMutableSet<NSString *> *noted;
+    static NSUInteger any, shorts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ noted = [NSMutableSet set]; });
+    NSString *head = [d substringToIndex:MIN(d.length, (NSUInteger)60)];
+    BOOL mentionsShorts = [d rangeOfString:@"short" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    @synchronized (noted) {
+        if ([noted containsObject:head]) return;
+        if (mentionsShorts ? shorts >= 24 : any >= 12) return;
+        if (mentionsShorts) shorts++; else any++;
+        [noted addObject:head];
+    }
+    LTBLog(@"element%@: %@", mentionsShorts ? @" (shorts)" : @"", head);
+}
+
 static BOOL LTBIsShortsElement(id element) {
     NSString *d = [element description];
     if (![d isKindOfClass:NSString.class] || !d.length) return NO;
+    LTBNoteElement(d);
     if ([d rangeOfString:@"history*"].location != NSNotFound) return NO;
     return [d rangeOfString:@"shorts_shelf.eml"].location != NSNotFound ||
            [d rangeOfString:@"shorts_video_cell.eml"].location != NSNotFound ||
@@ -131,7 +160,7 @@ static BOOL LTBIsShortsCell(UICollectionViewCell *cell) {
 %end
 
 %ctor {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ LTBKeyShorts: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ LTBKeyShorts: @YES, LTBKeyDumpFiles: @YES }];
     sHideShorts = [NSUserDefaults.standardUserDefaults boolForKey:LTBKeyShorts];
 
     NSMutableArray<NSString *> *missing = [NSMutableArray array];

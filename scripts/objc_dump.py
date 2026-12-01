@@ -92,7 +92,10 @@ for k in range(sz // 8):
     if not re.search(arg, name):
         continue
     meta = ptr(c)
-    show("class", name, methods(ptr(r + 32)), methods(ptr(ro(meta) + 32)) if meta else [])
+    try:
+        show("class", name, methods(ptr(r + 32)), methods(ptr(ro(meta) + 32)) if meta else [])
+    except Exception as e:  # a class whose lists this reader can't follow; the rest still print
+        print(f"== class {name} (unreadable: {type(e).__name__})")
 if arg != "--names" and "__objc_catlist" in sects:
     a, sz, _ = sects["__objc_catlist"]
     for k in range(sz // 8):

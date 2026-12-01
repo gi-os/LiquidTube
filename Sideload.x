@@ -1,73 +1,52 @@
 #import "LiquidTube.h"
-#import <dlfcn.h>
 #import <Security/Security.h>
 
 // Let Giovanni sign in to his own account. The app is signed and installed under its own id
 // (com.gios.liquidtube) so it can carry his certificate and sit next to the App Store YouTube, but
 // Google's sign-in and API keys are tied to YouTube's real id, its keychain group and its app group,
-// none of which an ad-hoc signed copy has. So YouTube's own reads of those are answered as the App Store
-// app would: the genuine bundle id, a keychain group this copy can actually use, and a folder standing in
-// for the app group. The real signed id doesn't change (iOS checks it at launch); system frameworks still
-// see it. The hook points are the ones PoomSmart's IAmYouTube found; nothing here is a toggle, since
-// without it the app can't be signed in to.
+// none of which an ad-hoc signed copy has; with the wrong id Google's sign-in page says "You can't sign in
+// to this app because Google can't confirm that it's safe". So the id is answered as the App Store app's,
+// to every caller: the system's own frameworks build the user agent and the sign-in web view from it too,
+// and an earlier version that answered only YouTube's own code got exactly that refusal. The real signed
+// id doesn't change (iOS checks it itself, not through NSBundle). This follows PoomSmart's IAmYouTube
+// (MIT), the maintained fix for sideloaded YouTube; nothing here is a toggle, since without it the app
+// can't be signed in to.
 
 static NSString *const LTBRealBundleID = @"com.google.ios.youtube";
 static NSString *const LTBRealName = @"YouTube";
 
-// MARK: - Who's asking
-
-// Whether the code that called a hook is the app's own (its executable or one of its frameworks) rather
-// than the system's: only the app's reads of the bundle id get the genuine one. /private/var and /var are
-// the same place, so both paths are compared without that prefix.
-static const char *LTBStripPrivate(const char *path) {
-    return (path && strncmp(path, "/private/", 9) == 0) ? path + 8 : path;
-}
-
-static BOOL LTBCallerIsApp(void *returnAddress) {
-    static const char *bundlePath;
-    static size_t bundleLength;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        const char *p = NSBundle.mainBundle.bundlePath.fileSystemRepresentation;
-        bundlePath = p ? strdup(LTBStripPrivate(p)) : NULL;
-        bundleLength = bundlePath ? strlen(bundlePath) : 0;
-    });
-    if (!bundleLength || !returnAddress) return NO;
-    Dl_info info;
-    if (dladdr(returnAddress, &info) == 0 || !info.dli_fname) return NO;
-    return strncmp(LTBStripPrivate(info.dli_fname), bundlePath, bundleLength) == 0;
-}
-
-#define LTBCaller() __builtin_extract_return_addr(__builtin_return_address(0))
-
-// MARK: - The genuine bundle id, for the app's own reads
+// MARK: - The genuine bundle id
 
 %hook NSBundle
-- (NSString *)bundleIdentifier {
-    void *caller = LTBCaller();
-    if (self == NSBundle.mainBundle && LTBCallerIsApp(caller)) return LTBRealBundleID;
++ (NSBundle *)bundleWithIdentifier:(NSString *)identifier {
+    if ([identifier isKindOfClass:NSString.class] && [identifier isEqualToString:LTBRealBundleID]) return NSBundle.mainBundle;
     return %orig;
 }
 
+- (NSString *)bundleIdentifier {
+    return self == NSBundle.mainBundle ? LTBRealBundleID : %orig;
+}
+
 - (NSDictionary *)infoDictionary {
-    void *caller = LTBCaller();
     NSDictionary *info = %orig;
-    if (self != NSBundle.mainBundle || !info[@"CFBundleIdentifier"] || !LTBCallerIsApp(caller)) return info;
+    if (self != NSBundle.mainBundle || !info[@"CFBundleIdentifier"]) return info;
     // Asked for constantly, so the edited copy is made once.
     static NSDictionary *patched;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSMutableDictionary *copy = [info mutableCopy];
         copy[@"CFBundleIdentifier"] = LTBRealBundleID;
+        if (copy[@"CFBundleDisplayName"]) copy[@"CFBundleDisplayName"] = LTBRealName;
+        if (copy[@"CFBundleName"]) copy[@"CFBundleName"] = LTBRealName;
         patched = [copy copy];
     });
     return patched;
 }
 
 - (id)objectForInfoDictionaryKey:(NSString *)key {
-    void *caller = LTBCaller();
-    if (self == NSBundle.mainBundle && [key isKindOfClass:NSString.class] &&
-        [key isEqualToString:@"CFBundleIdentifier"] && LTBCallerIsApp(caller)) return LTBRealBundleID;
+    if (self != NSBundle.mainBundle || ![key isKindOfClass:NSString.class]) return %orig;
+    if ([key isEqualToString:@"CFBundleIdentifier"]) return LTBRealBundleID;
+    if ([key isEqualToString:@"CFBundleDisplayName"] || [key isEqualToString:@"CFBundleName"]) return LTBRealName;
     return %orig;
 }
 %end
@@ -126,6 +105,22 @@ static BOOL LTBCallerIsApp(void *returnAddress) {
 %end
 
 // MARK: - Google sign-in (SSO)
+
+// The "source" the sign-in requests name themselves by.
+%group SSOLogin
+%hook SSOClientLogin
++ (NSString *)defaultSourceString { return LTBRealBundleID; }
+%end
+%end
+
+// Keeps a block of client attestation data out of every request's context: it describes this copy, not the
+// App Store app, and the servers refuse requests carrying it (playback stops a few seconds in).
+%group HotConfig
+%hook YTHotConfig
+- (BOOL)clientInfraClientConfigIosEnableFillingEncodedHacksInnertubeContext { return NO; }
+%end
+%end
+
 
 // The sign-in library keeps the app's name and id in two ivars set at init; they're corrected only if
 // this version still has them (setting a missing key would throw).
@@ -211,6 +206,8 @@ static NSString *LTBKeychainGroup(void) {
     if (objc_getClass("APMAEU")) %init(AnalyticsEnv);
     if (objc_getClass("GULAppEnvironmentUtil")) %init(AppStoreEnv);
     if (objc_getClass("SSOConfiguration")) %init(SSOConfig);
+    if (objc_getClass("SSOClientLogin")) %init(SSOLogin);
+    if (objc_getClass("YTHotConfig")) %init(HotConfig);
     if (objc_getClass("SSOKeychainHelper")) %init(SSOKeychainNew);
     if (objc_getClass("SSOKeychainCore")) %init(SSOKeychainOld);
 }
