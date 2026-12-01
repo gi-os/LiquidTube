@@ -59,11 +59,22 @@ def methods(ml):
     es, out = flags & 0xFFFC, []
     for k in range(count):
         e = ml + 8 + k * es
+        # The name first; a type string this reader can't follow (YouTube's header classes have some)
+        # is shown as "?" rather than losing the whole class.
         if flags & 0x80000000:  # relative method list
             selref = e + i32(e)
-            out.append((cstr(ptr(selref)) if fo(selref) is not None else "?", cstr(e + 4 + i32(e + 4))))
+            name = cstr(ptr(selref)) if fo(selref) is not None else "?"
+            try:
+                types = cstr(e + 4 + i32(e + 4))
+            except Exception:
+                types = "?"
         else:
-            out.append((cstr(ptr(e)), cstr(ptr(e + 8))))
+            name = cstr(ptr(e))
+            try:
+                types = cstr(ptr(e + 8))
+            except Exception:
+                types = "?"
+        out.append((name, types))
     return out
 
 
