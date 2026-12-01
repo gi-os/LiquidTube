@@ -22,6 +22,14 @@ on:
         description: Diagnostic build that reports its layout here (scripts/dump_receiver.sh prints it)
         type: string
         default: ""
+      find_classes:
+        description: Also list the base's class names matching this regex in the build log
+        type: string
+        default: ""
+      find_selectors:
+        description: Also list the base's classes implementing methods matching this regex
+        type: string
+        default: ""
   push:
     branches: [main]
 
@@ -36,6 +44,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BASE_IPA_URL: ${{ inputs.base_ipa_url }}
       LTB_DUMP_URL: ${{ inputs.dump_url }}
+      LTB_FIND_CLASSES: ${{ inputs.find_classes }}
+      LTB_FIND_SELECTORS: ${{ inputs.find_selectors }}
     steps:
       - name: Keep the diagnostic URL out of the log
         if: ${{ inputs.dump_url != '' }}
