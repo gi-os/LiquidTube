@@ -13,7 +13,7 @@ shipped" to "fixed"; the real app is edited, so the Home feed, sign-in and Premi
 1. **No Shorts** (done, first pass — `Shorts.x`): the Shorts tab, Shorts shelves and cells in feeds, and
    starting up in the Shorts player. Not yet: the Shorts chip in search, the Shorts tab on a channel page,
    and a Short opened from a link or notification (still plays in the Shorts player).
-2. **Home tab** (not started). Tab bar: the system tab bar instead of YouTube's own (a rail on the trailing
+2. **Home tab** (tab bar done, first pass, unmeasured — `Bar.x`; the rest not started). Tab bar: the system tab bar instead of YouTube's own (a rail on the trailing
    edge in landscape, a labeled bottom bar in portrait); Subscriptions as its own tab instead of a chip in
    the header; Create out. Feed: the logo row's buttons into a system toolbar, search as a button under the
    tab bar; the section tabs (Home, Music, Live, More) on the logo's line; the scroll bar at the screen
@@ -44,6 +44,14 @@ screen yet.
   deleted, so no gap), `YTShortsStartupCoordinatorImpl -evaluateResumeToShorts`
   (`YTShortsStartupCoordinator` before 21.46). `LTBFilterSummary` counts
   what each has done, for the layout copy.
+- `Bar.x`          the tab bar, on the Duo's poses only (a window 600pt wide or more, or one with the
+  status bar's side strip): a Liquid Glass bar drawn inside `YTPivotBarView`, over YouTube's own, from its
+  `-itemViews` (`-pivotIdentifier`, `-selected`, the avatar) and tapping them (`-doTap`); a rail where
+  YouTube's bar is vertical, a labeled bar along the bottom otherwise. YouTube's subviews go clear but
+  still lay out, so ours follows the bar in and out of fullscreen. `YTPivotBarViewController -setRenderer:`
+  takes Create (FEuploads) out and adds Subscriptions after Home where the layout left it out (a copy of
+  the Home item pointed at FEsubscriptions). Written before any frames were measured: the sizes are
+  LiquidBird's sidebar's (52pt rail, 48pt rows) and the first dumps should correct them.
 - `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`), after PoomSmart's IAmYouTube
   (MIT; follow its current Tweak.x, not the stale copy in YouTube Plus's repo): the bundle id answered as
   YouTube's to every caller (`NSBundle`, main bundle only; answering only YouTube's own code got Google's

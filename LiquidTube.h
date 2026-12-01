@@ -5,6 +5,8 @@
 // LiquidTube's switches, in the standard defaults. On unless turned off with a defaults write (there is
 // no settings screen yet). Read once at launch.
 #define LTBKeyShorts  @"liquidtube_hide_shorts"   // the Shorts tab, Shorts shelves and cells, starting up in Shorts
+#define LTBKeyBar     @"liquidtube_glass_bar"     // Bar.x: the system-style glass tab bar on the Duo
+#define LTBKeyTabs    @"liquidtube_edit_tabs"     // Bar.x: Subscriptions as a tab, Create out
 #define LTBKeyDumpFiles @"liquidtube_dump_files" // Debug.x writes each layout dump into Documents/LiquidTube/dumps
 
 BOOL LTBOn(NSString *key);                                       // Shorts.x

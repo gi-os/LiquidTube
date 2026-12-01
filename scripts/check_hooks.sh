@@ -9,13 +9,24 @@
 # it, and LTB_FIND_SELECTORS=<regex> the classes implementing matching methods (scripts/objc_find.py).
 # LTB_DUMP_CLASSES=<regex> prints the full method lists of the classes matching it (scripts/objc_dump.py).
 set -euo pipefail
-HOOKED="YTPivotBarView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
+HOOKED="YTPivotBarView YTPivotBarItemView YTPivotBarViewController YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
 _ASCollectionViewCell
 YTVersionUtils GCKBUtils GPCDeviceInfo OGLBundle GVROverlayView APMAEU
 GULAppEnvironmentUtil SSOConfiguration SSOClientLogin SSOKeychainHelper SSOKeychainCore YTHotConfig"
 # Names from older YouTube versions, still hooked if present; their absence isn't a problem.
 OLDER="YTShortsStartupCoordinator YTReelShelfCell OGLPhenotypeFlagServiceImpl"
 METHODS="YTPivotBarView -setRenderer:
+YTPivotBarView -layoutSubviews
+YTPivotBarView -pointInside:withEvent:
+YTPivotBarView -itemViews
+YTPivotBarView -isVertical
+YTPivotBarView -pageStyle
+YTPivotBarItemView -setSelected:
+YTPivotBarItemView -selected
+YTPivotBarItemView -pivotIdentifier
+YTPivotBarItemView -doTap
+YTPivotBarItemView -navigationButtonImageView
+YTPivotBarViewController -setRenderer:
 YTIElementRenderer -elementData
 YTShortsStartupCoordinatorImpl -evaluateResumeToShorts
 YTVersionUtils +appName

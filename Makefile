@@ -5,7 +5,7 @@ INSTALL_TARGET_PROCESSES = YouTube
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = LiquidTube
-LiquidTube_FILES = Shorts.x Sideload.x Debug.x
+LiquidTube_FILES = Shorts.x Bar.x Sideload.x Debug.x
 LiquidTube_CFLAGS = -fobjc-arc
 LiquidTube_FRAMEWORKS = UIKit Security Network
 
