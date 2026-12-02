@@ -48,9 +48,28 @@ static BOOL LTBHasSideStrip(UIView *v) {
     return w && safe.right >= 40 && safe.left < 20;
 }
 
+// A stop for runaway layout. Build 300013 froze at launch: this ran from the page's layout and brought the
+// tabs to the front each time, which asked for another layout, which YouTube answered by bringing its own
+// header to the front, for ever. Nothing here changes the order of subviews any more (the tabs are drawn
+// over the header by z position and reached through -hitTest:), and if it is ever called more than 300
+// times in a second it stops for good and says so.
+static BOOL LTBMergeRanAway(void) {
+    static CFAbsoluteTime windowStart;
+    static NSUInteger calls;
+    static BOOL stopped;
+    if (stopped) return YES;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - windowStart > 1) { windowStart = now; calls = 0; }
+    if (++calls > 300) {
+        stopped = YES;
+        LTBLog(@"header: stopped laying the section tabs out, called %lu times in a second", (unsigned long)calls);
+    }
+    return stopped;
+}
+
 static void LTBLayoutMergedTabs(UIView *combo) {
     UIView *merged = objc_getAssociatedObject(combo, kLTBMergedTabs);
-    if (!merged || merged.superview != combo) return;
+    if (!merged || merged.superview != combo || LTBMergeRanAway()) return;
     UIView *header = LTBHeaderIn(combo);
     UIView *logo = header ? LTBHeaderFind(header, @"id.youtube.logo", 0) : nil;
     // Gone with the row: while the header is scrolled away (it shrinks to a line), or shows something else.
@@ -70,7 +89,6 @@ static void LTBLayoutMergedTabs(UIView *combo) {
         merged.frame = frame;
         LTBLog(@"header: section tabs at %@, header %@", NSStringFromCGRect(frame), NSStringFromCGRect(headerFrame));
     }
-    if (combo.subviews.lastObject != merged) [combo bringSubviewToFront:merged];
 }
 
 %group HeaderTabs
@@ -86,6 +104,7 @@ static void LTBLayoutMergedTabs(UIView *combo) {
     if (LTBOn(LTBKeyMergeTabs) && isTabs && strip && logo) {
         objc_setAssociatedObject(combo, kLTBMergedTabs, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [combo addSubview:view];
+        view.layer.zPosition = 10;   // over the header, whatever order YouTube keeps its subviews in
         LTBLayoutMergedTabs(combo);
         LTBLog(@"header: section tabs laid beside the logo");
         return;   // the page has no subheader row now
@@ -108,6 +127,18 @@ static void LTBLayoutMergedTabs(UIView *combo) {
 - (void)layoutSubviews {
     %orig;
     LTBLayoutMergedTabs((UIView *)self);
+}
+
+// The header is above the tabs in the page's subviews, and a touch goes to whatever is on top there, not
+// to what's drawn on top: so a touch on the tabs is handed to them here.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *combo = (UIView *)self;
+    UIView *merged = objc_getAssociatedObject(combo, kLTBMergedTabs);
+    if (merged && merged.superview == combo && !merged.hidden && CGRectContainsPoint(merged.frame, point)) {
+        UIView *hit = [merged hitTest:[combo convertPoint:point toView:merged] withEvent:event];
+        if (hit) return hit;
+    }
+    return %orig;
 }
 %end
 

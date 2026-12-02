@@ -174,13 +174,28 @@ static void LTBActivate(UIView *action) {
 }
 @end
 
+// The stop for runaway layout (see Header.x): more than 300 syncs in a second and the row is YouTube's again.
+static BOOL LTBWatchRanAway(void) {
+    static CFAbsoluteTime windowStart;
+    static NSUInteger calls;
+    static BOOL stopped;
+    if (stopped) return YES;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - windowStart > 1) { windowStart = now; calls = 0; }
+    if (++calls > 300) {
+        stopped = YES;
+        LTBLog(@"watch: stopped, synced %lu times in a second", (unsigned long)calls);
+    }
+    return stopped;
+}
+
 static void LTBSyncWatch(UIView *page) {
     UIWindow *w = page.window;
     LTBWatchRail *rail = objc_getAssociatedObject(page, kLTBWatchRail);
     UIView *cleared = objc_getAssociatedObject(page, kLTBWatchCleared);
     UIEdgeInsets safe = w.safeAreaInsets;
     CGFloat strip = (w && safe.right >= 40 && safe.left < 20) ? safe.right : 0;
-    UIView *bar = (w && strip > 0 && LTBOn(LTBKeyWatchActions)) ? LTBWatchFind(page, LTBActionBarID, 0) : nil;
+    UIView *bar = (w && strip > 0 && LTBOn(LTBKeyWatchActions) && !LTBWatchRanAway()) ? LTBWatchFind(page, LTBActionBarID, 0) : nil;
     NSMutableArray<UIView *> *actions = [NSMutableArray array];
     if (bar.window) LTBCollectActions(bar, actions, 0);
     if (!actions.count) {
@@ -197,8 +212,10 @@ static void LTBSyncWatch(UIView *page) {
         rail = [[LTBWatchRail alloc] initWithFrame:CGRectZero];
         objc_setAssociatedObject(page, kLTBWatchRail, rail, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (rail.superview != page) [page addSubview:rail];
-    else if (page.subviews.lastObject != rail) [page bringSubviewToFront:rail];
+    if (rail.superview != page) {
+        [page addSubview:rail];
+        rail.layer.zPosition = 10;   // over the page; never re-ordered from a layout pass (see Header.x)
+    }
     rail.hidden = NO;
     [rail setActions:actions];
     if (cleared != bar) {

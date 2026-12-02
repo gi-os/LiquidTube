@@ -147,6 +147,10 @@ screen yet.
 - Every hook on one of YouTube's classes lives in its own `%group`, `%init`ed in `%ctor` only if
   `objc_getClass` finds the class (a nil class crashes at launch).
 - No global hooks on `UIView -layoutSubviews`; too hot.
+- Never change the order of subviews (`bringSubviewToFront:` and the like) from a layout pass: it asks
+  for another layout, YouTube's layout puts its own views back on top, and the app freezes (build 300013).
+  Draw over with `layer.zPosition` and hand touches on with `-hitTest:`. Anything run from layout carries a
+  runaway stop (300 calls in a second).
 - Never move a view that has its own view controller into another view controller's view: UIKit's
   hierarchy check throws when YouTube next adds the child. Lay it over, from the common parent's view.
 - A build can't be tried before it's on Giovanni's phone, so `LTBSafeMode` (Debug.x) is the net: a build

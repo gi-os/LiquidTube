@@ -321,9 +321,25 @@ static void LTBOpenSubscriptions(UIView *homeItem, int attempt) {
     });
 }
 
+// The stop for runaway layout (see Header.x): more than 300 syncs in a second and the bar is left to YouTube.
+static BOOL LTBBarRanAway(void) {
+    static CFAbsoluteTime windowStart;
+    static NSUInteger calls;
+    static BOOL stopped;
+    if (stopped) return YES;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - windowStart > 1) { windowStart = now; calls = 0; }
+    if (++calls > 300) {
+        stopped = YES;
+        LTBLog(@"bar: stopped, synced %lu times in a second", (unsigned long)calls);
+    }
+    return stopped;
+}
+
 static void LTBSyncBar(UIView *bar) {
     UIWindow *w = bar.window;
     if (!w) return;
+    if (LTBBarRanAway()) { LTBRestoreBar(bar); LTBRestoreHeaderButtons(); return; }
     sBar = bar;
     Class itemClass = objc_getClass("YTPivotBarItemView");
     NSMutableArray<UIView *> *found = [NSMutableArray array];
@@ -474,8 +490,12 @@ static void LTBSyncBar(UIView *bar) {
         if (v.alpha != 0) v.alpha = 0;
         [hidden addObject:v];
     }
-    if (mine.superview != bar) [bar addSubview:mine];
-    else if (bar.subviews.lastObject != mine) [bar bringSubviewToFront:mine];
+    // Added once and never re-ordered from here (see Header.x): YouTube's subviews are clear, so they
+    // neither show through nor take touches, whatever order they're in.
+    if (mine.superview != bar) {
+        [bar addSubview:mine];
+        mine.layer.zPosition = 10;
+    }
     if (!CGRectEqualToRect(mine.frame, bar.bounds)) mine.frame = bar.bounds;
 
     CGRect searchFrame, railFrame, toolFrame = CGRectZero;
