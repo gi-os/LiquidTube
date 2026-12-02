@@ -4,13 +4,20 @@
 // their own, from the Home tab list. Measured on the Duo unfolded: YTHeaderView is 867x58 with the logo
 // (id.youtube.logo, 129x48) at its left, and the tabs are a YTHomeTabTitlesView in a 48pt
 // YTSubheaderContainerView under it, which YTHeaderContentComboView is handed through
-// -enableSubheaderBarWithView:. Here that view goes into the header, right of the logo, and the page is
-// never told it has a subheader: so its own inset, blur and scroll-away sums come out for one row, with
-// nothing to keep in step. Only where the Duo's side strip is (Bar.x has moved the header's buttons out of
-// the row there), only for the page with the logo, and only for the section tabs; any other subheader (a
-// channel's tabs, search filters) is left to YouTube. What it decided goes in the log.
+// -enableSubheaderBarWithView:. Here the page is never told it has a subheader, so its own inset, blur and
+// scroll-away sums come out for one row, and the tabs are laid over the header's row, right of the logo.
+//
+// They stay a subview of the page's own view (YTHeaderContentComboView), as YouTube's container would
+// have been, and are only positioned over the header: the tabs have a view controller, which YouTube adds
+// as this page's child, and UIKit throws if its view sits inside another view controller's view. Putting
+// them inside YTHeaderView, which is YTHeaderViewController's, crashed every launch of builds 300011 and
+// 300012 that way.
+//
+// Only where the Duo's side strip is (Bar.x has moved the header's buttons out of the row there), only for
+// the page with the logo, and only for the section tabs; any other subheader (a channel's tabs, search
+// filters) is left to YouTube. What it decided goes in the log.
 
-static const void *kLTBMergedTabs = &kLTBMergedTabs;   // on a YTHeaderView: the section tabs it now carries
+static const void *kLTBMergedTabs = &kLTBMergedTabs;   // on a YTHeaderContentComboView: the section tabs laid over its header
 
 static UIView *LTBHeaderFind(UIView *v, NSString *identifier, NSInteger depth) {
     if (!v || depth > 20 || v.hidden || v.alpha < 0.01) return nil;
@@ -41,25 +48,29 @@ static BOOL LTBHasSideStrip(UIView *v) {
     return w && safe.right >= 40 && safe.left < 20;
 }
 
-static void LTBLayoutMergedTabs(UIView *header) {
-    UIView *merged = objc_getAssociatedObject(header, kLTBMergedTabs);
-    if (!merged || merged.superview != header) return;
-    UIView *logo = LTBHeaderFind(header, @"id.youtube.logo", 0);
-    merged.hidden = logo == nil;   // the header showing something else (a title, a search field)
-    if (!logo) return;
-    CGRect logoFrame = [logo convertRect:logo.bounds toView:header];
+static void LTBLayoutMergedTabs(UIView *combo) {
+    UIView *merged = objc_getAssociatedObject(combo, kLTBMergedTabs);
+    if (!merged || merged.superview != combo) return;
+    UIView *header = LTBHeaderIn(combo);
+    UIView *logo = header ? LTBHeaderFind(header, @"id.youtube.logo", 0) : nil;
+    // Gone with the row: while the header is scrolled away (it shrinks to a line), or shows something else.
+    BOOL shown = logo && header.bounds.size.height >= 44;
+    if (merged.hidden == shown) merged.hidden = !shown;
+    if (!shown) return;
+    CGRect logoFrame = [logo convertRect:logo.bounds toView:combo];
+    CGRect headerFrame = [header convertRect:header.bounds toView:combo];
     CGFloat x = CGRectGetMaxX(logoFrame) + 4;
-    CGFloat right = header.bounds.size.width - 8;
+    CGFloat right = CGRectGetMaxX(headerFrame) - 8;
     // Where the header's own buttons are still drawn (no strip in this pose), the tabs stop short of them.
     UIView *buttons = LTBHeaderFind(header, @"id.right_navigation_button.view", 0);
-    if (buttons) right = MIN(right, [buttons convertRect:buttons.bounds toView:header].origin.x - 8);
-    CGFloat height = MIN((CGFloat)48, header.bounds.size.height);
+    if (buttons) right = MIN(right, [buttons convertRect:buttons.bounds toView:combo].origin.x - 8);
+    CGFloat height = 48;
     CGRect frame = CGRectIntegral(CGRectMake(x, CGRectGetMidY(logoFrame) - height / 2, MAX(right - x, 0), height));
     if (!CGRectEqualToRect(merged.frame, frame)) {
         merged.frame = frame;
-        LTBLog(@"header: section tabs at %@ in %@", NSStringFromCGRect(frame), NSStringFromCGRect(header.bounds));
+        LTBLog(@"header: section tabs at %@, header %@", NSStringFromCGRect(frame), NSStringFromCGRect(headerFrame));
     }
-    if (header.subviews.lastObject != merged) [header bringSubviewToFront:merged];
+    if (combo.subviews.lastObject != merged) [combo bringSubviewToFront:merged];
 }
 
 %group HeaderTabs
@@ -73,10 +84,10 @@ static void LTBLayoutMergedTabs(UIView *header) {
     BOOL strip = LTBHasSideStrip(combo);
     BOOL logo = header && LTBHeaderFind(header, @"id.youtube.logo", 0) != nil;
     if (LTBOn(LTBKeyMergeTabs) && isTabs && strip && logo) {
-        objc_setAssociatedObject(header, kLTBMergedTabs, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [header addSubview:view];
-        LTBLayoutMergedTabs(header);
-        LTBLog(@"header: section tabs moved beside the logo");
+        objc_setAssociatedObject(combo, kLTBMergedTabs, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [combo addSubview:view];
+        LTBLayoutMergedTabs(combo);
+        LTBLog(@"header: section tabs laid beside the logo");
         return;   // the page has no subheader row now
     }
     LTBLog(@"header: subheader %@ left to YouTube (tabs %d, strip %d, header %d, logo %d)",
@@ -85,20 +96,33 @@ static void LTBLayoutMergedTabs(UIView *header) {
 }
 
 - (void)disableSubheaderBar {
-    UIView *header = LTBHeaderIn((UIView *)self);
-    UIView *merged = header ? objc_getAssociatedObject(header, kLTBMergedTabs) : nil;
+    UIView *combo = (UIView *)self;
+    UIView *merged = objc_getAssociatedObject(combo, kLTBMergedTabs);
     if (merged) {
-        if (merged.superview == header) [merged removeFromSuperview];
-        objc_setAssociatedObject(header, kLTBMergedTabs, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (merged.superview == combo) [merged removeFromSuperview];
+        objc_setAssociatedObject(combo, kLTBMergedTabs, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     %orig;
 }
-%end
 
-%hook YTHeaderView
 - (void)layoutSubviews {
     %orig;
     LTBLayoutMergedTabs((UIView *)self);
+}
+%end
+
+// The header slides and shrinks as the feed scrolls, without the page laying out.
+%hook YTHeaderView
+- (void)layoutSubviews {
+    %orig;
+    UIView *combo = ((UIView *)self).superview;
+    if (combo && objc_getAssociatedObject(combo, kLTBMergedTabs)) LTBLayoutMergedTabs(combo);
+}
+
+- (void)setFrame:(CGRect)frame {
+    %orig;
+    UIView *combo = ((UIView *)self).superview;
+    if (combo && objc_getAssociatedObject(combo, kLTBMergedTabs)) LTBLayoutMergedTabs(combo);
 }
 %end
 %end

@@ -61,9 +61,12 @@ screen yet.
   82pt across the top) YouTube's bar is 52pt tall along the bottom, and ours there is a labeled glass bar
   with search beside it; the header keeps its other buttons. Other devices keep YouTube's bar.
 - `Header.x`       the Home page's section tabs beside the logo: the `YTHomeTabTitlesView` that
-  `YTHeaderContentComboView -enableSubheaderBarWithView:` is handed goes into the `YTHeaderView`, right of
-  `id.youtube.logo`, and the page is never told it has a subheader, so its own inset and scroll sums come
-  out for one row. Only with the side strip, the logo's page and the section tabs; logs what it decided.
+  `YTHeaderContentComboView -enableSubheaderBarWithView:` is handed is kept as a subview of that page view
+  and laid over the header's row, right of `id.youtube.logo`; the page is never told it has a subheader, so
+  its own inset and scroll sums come out for one row. Only with the side strip, the logo's page and the
+  section tabs; logs what it decided. **The tabs must not go inside `YTHeaderView`**: it belongs to another
+  view controller, YouTube adds the tabs' view controller as the page's child, and UIKit throws at launch
+  (builds 300011 and 300012 did).
 - `Watch.x`        the watch page's actions in the strip: a glass rail on the tab rail's line, one button per
   action of YouTube's row (`id.video.non_scrollable_action_bar` in the details list under the player:
   `id.video.like.button`, `.dislike.`, `.share.`, two `id.elements.button`), each tapping YouTube's own
@@ -144,6 +147,12 @@ screen yet.
 - Every hook on one of YouTube's classes lives in its own `%group`, `%init`ed in `%ctor` only if
   `objc_getClass` finds the class (a nil class crashes at launch).
 - No global hooks on `UIView -layoutSubviews`; too hot.
+- Never move a view that has its own view controller into another view controller's view: UIKit's
+  hierarchy check throws when YouTube next adds the child. Lay it over, from the common parent's view.
+- A build can't be tried before it's on Giovanni's phone, so `LTBSafeMode` (Debug.x) is the net: a build
+  that dies within 12 seconds of launch twice running keeps only its proven switches on (`LTBOn`). When a
+  new fix has run on the device without trouble, add its key to the proven ones there. If a build still
+  can't be opened, `scripts/install_usb.sh <run-id>` puts back an older run's.
 - Never commit IPAs, decrypted binaries, or signing certs. `.gitignore` covers them. The base IPA is never
   committed or re-released — `build.sh` fetches it.
 - The repo is public (free macOS minutes), so the signed IPA goes up encrypted (see `install_link.sh`).

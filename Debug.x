@@ -28,6 +28,42 @@ void LTBLog(NSString *format, ...) {
     if (lines.count > 120) [lines removeObjectAtIndex:0];
 }
 
+// Safe mode. A layout fix written from dumps can still be wrong in a way that only shows as a crash, and a
+// sideloaded build that dies at launch can't be opened to switch anything off. So each launch leaves a
+// marker (this build's number and how many launches running have left one) and takes it away once the app
+// has been up for twelve seconds. Finding it there at launch means the last one died first: the second time
+// running, this build's unproven fixes stay off (LTBOn) until another build is installed.
+BOOL LTBSafeMode(void) {
+    static BOOL safe;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *build = [NSString stringWithFormat:@"%@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]];
+        NSURL *folder = [[fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject
+                         URLByAppendingPathComponent:@"LiquidTube" isDirectory:YES];
+        NSURL *marker = [folder URLByAppendingPathComponent:@"launching"];
+        NSInteger died = 0;
+        NSArray<NSString *> *was = [[NSString stringWithContentsOfURL:marker encoding:NSUTF8StringEncoding error:nil]
+                                    componentsSeparatedByString:@" "];
+        if (was.count == 2 && [was[0] isEqualToString:build]) died = was[1].integerValue;
+        if ([[defaults stringForKey:@"liquidtube_safe_build"] isEqualToString:build]) {
+            safe = YES;
+        } else if (died >= 2) {
+            safe = YES;
+            [defaults setObject:build forKey:@"liquidtube_safe_build"];
+        }
+        [fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        [[NSString stringWithFormat:@"%@ %ld", build, (long)died + 1] writeToURL:marker atomically:YES
+                                                                         encoding:NSUTF8StringEncoding error:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [fm removeItemAtURL:marker error:nil];
+        });
+        LTBLog(@"safe mode %@ (build %@, launches that died early before this one: %ld)", safe ? @"ON" : @"off", build, (long)died);
+    });
+    return safe;
+}
+
 static NSString *LTBPad(NSInteger depth) {
     return [@"" stringByPaddingToLength:(NSUInteger)depth * 2 withString:@" " startingAtIndex:0];
 }

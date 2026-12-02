@@ -11,6 +11,7 @@
 #define LTBKeyDumpFiles @"liquidtube_dump_files" // Debug.x writes each layout dump into Documents/LiquidTube/dumps
 
 BOOL LTBOn(NSString *key);                                       // Shorts.x
+BOOL LTBSafeMode(void);                                          // Debug.x: this build died at launch twice running
 void LTBLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);     // Debug.x: shown in the layout copy
 NSString *LTBFilterSummary(void);                                // Shorts.x: what's been hidden so far
 

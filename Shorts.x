@@ -15,7 +15,10 @@ static BOOL sHideShorts = YES;
 static NSUInteger sTabs, sElements, sCells, sResumes;
 
 BOOL LTBOn(NSString *key) {
-    return [key isEqualToString:LTBKeyShorts] ? sHideShorts : [NSUserDefaults.standardUserDefaults boolForKey:key];
+    if ([key isEqualToString:LTBKeyShorts]) return sHideShorts;
+    // In safe mode only what has already run on the device stays on: the strip's bar and the dumps.
+    if (LTBSafeMode() && ![key isEqualToString:LTBKeyBar] && ![key isEqualToString:LTBKeyDumpFiles]) return NO;
+    return [NSUserDefaults.standardUserDefaults boolForKey:key];
 }
 
 NSString *LTBFilterSummary(void) {
