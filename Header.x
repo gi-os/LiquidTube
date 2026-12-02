@@ -2,7 +2,7 @@
 
 // The Home page's section tabs (Home, Subs, Music, Live, More) beside the logo instead of in a row of
 // their own, from the Home tab list. Measured on the Duo unfolded: YTHeaderView is 867x58 with the logo
-// (id.youtube.logo, 129x48) at its left, and the tabs are a YTTabTitlesView in a 48pt
+// (id.youtube.logo, 129x48) at its left, and the tabs are a YTHomeTabTitlesView in a 48pt
 // YTSubheaderContainerView under it, which YTHeaderContentComboView is handed through
 // -enableSubheaderBarWithView:. Here that view goes into the header, right of the logo, and the page is
 // never told it has a subheader: so its own inset, blur and scroll-away sums come out for one row, with
@@ -67,8 +67,9 @@ static void LTBLayoutMergedTabs(UIView *header) {
 - (void)enableSubheaderBarWithView:(UIView *)view {
     UIView *combo = (UIView *)self;
     UIView *header = LTBHeaderIn(combo);
-    Class tabs = objc_getClass("YTTabTitlesView");
-    BOOL isTabs = tabs && [view isKindOfClass:tabs];
+    // YTHomeTabTitlesView on the Home page (not a YTTabTitlesView, as it turned out); by name, so that
+    // either is taken.
+    BOOL isTabs = [NSStringFromClass([view class]) rangeOfString:@"TabTitlesView"].location != NSNotFound;
     BOOL strip = LTBHasSideStrip(combo);
     BOOL logo = header && LTBHeaderFind(header, @"id.youtube.logo", 0) != nil;
     if (LTBOn(LTBKeyMergeTabs) && isTabs && strip && logo) {

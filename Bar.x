@@ -23,6 +23,9 @@ static const CGFloat LTBPad = 4;
 static const CGFloat LTBCircle = 44;          // search
 static const CGFloat LTBGap = 8;
 static const CGFloat LTBToolRow = 44;
+static const CGFloat LTBBottomHeight = 56;    // the labeled bar along the bottom, upright
+static const CGFloat LTBBottomTab = 84;
+static const CGFloat LTBBottomCircle = 48;
 // Where the toolbar starts, under the status bar's column in the strip. Unfolded the column is the clock
 // and Wi-Fi; on the cover screen the camera sits above them and pushes them down, and at 150 the toolbar ran
 // into the Wi-Fi. Both are read off the reference design's frames (135 and 186), not off the device: the
@@ -143,8 +146,10 @@ static UIImage *LTBSymbol(NSString *name, BOOL selected, CGFloat size) {
 @interface LTBPill : UIView
 @property (nonatomic) CGFloat row;
 @property (nonatomic) BOOL showsSelection;
+@property (nonatomic) BOOL horizontal;   // side by side, each with its name under it
 - (void)setItems:(NSArray<LTBItem *> *)items;
 - (CGFloat)fittingHeight;
+- (CGFloat)fittingWidth;
 @end
 
 @implementation LTBPill {
@@ -176,6 +181,10 @@ static UIImage *LTBSymbol(NSString *name, BOOL selected, CGFloat size) {
     return _items.count * self.row + 2 * LTBPad;
 }
 
+- (CGFloat)fittingWidth {
+    return _items.count * LTBBottomTab + 2 * LTBPad;
+}
+
 - (void)setItems:(NSArray<LTBItem *> *)items {
     _items = [items copy];
     while (_buttons.count > items.count) { [_buttons.lastObject removeFromSuperview]; [_buttons removeLastObject]; }
@@ -192,8 +201,25 @@ static UIImage *LTBSymbol(NSString *name, BOOL selected, CGFloat size) {
         b.tag = (NSInteger)i;
         UIImage *image = [item.image imageWithRenderingMode:item.original ? UIImageRenderingModeAlwaysOriginal
                                                                           : UIImageRenderingModeAlwaysTemplate];
-        [b setImage:image forState:UIControlStateNormal];
-        b.tintColor = (item.selected || !self.showsSelection) ? UIColor.labelColor : UIColor.secondaryLabelColor;
+        UIColor *colour = (item.selected || !self.showsSelection) ? UIColor.labelColor : UIColor.secondaryLabelColor;
+        if (self.horizontal && item.title.length) {
+            UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
+            c.image = image;
+            c.imagePlacement = NSDirectionalRectEdgeTop;
+            c.imagePadding = 3;
+            c.contentInsets = NSDirectionalEdgeInsetsZero;
+            c.baseForegroundColor = colour;
+            c.background.backgroundColor = UIColor.clearColor;
+            UIFont *font = [UIFont systemFontOfSize:10 weight:item.selected ? UIFontWeightSemibold : UIFontWeightMedium];
+            c.attributedTitle = [[NSAttributedString alloc] initWithString:item.title
+                                                                attributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: colour }];
+            c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+            b.configuration = c;
+        } else {
+            b.configuration = nil;
+            [b setImage:image forState:UIControlStateNormal];
+        }
+        b.tintColor = colour;
         b.accessibilityLabel = item.title;
         b.accessibilityTraits = UIAccessibilityTraitButton | (item.selected ? UIAccessibilityTraitSelected : 0);
     }
@@ -207,15 +233,16 @@ static UIImage *LTBSymbol(NSString *name, BOOL selected, CGFloat size) {
     NSUInteger n = _buttons.count;
     _lozenge.hidden = YES;
     if (!n) return;
-    BOOL circle = n == 1 && self.bounds.size.height <= LTBCircle + 0.5;
+    BOOL circle = n == 1 && fabs(self.bounds.size.width - self.bounds.size.height) < 1;
     CGFloat pad = circle ? 0 : LTBPad;
-    CGFloat w = self.bounds.size.width - 2 * pad, h = (self.bounds.size.height - 2 * pad) / n;
+    CGFloat w = self.bounds.size.width - 2 * pad, h = self.bounds.size.height - 2 * pad;
+    if (self.horizontal) w /= n; else h /= n;
     for (NSUInteger i = 0; i < n; i++) {
-        CGRect f = CGRectMake(pad, pad + i * h, w, h);
+        CGRect f = self.horizontal ? CGRectMake(pad + i * w, pad, w, h) : CGRectMake(pad, pad + i * h, w, h);
         _buttons[i].frame = f;
         if (self.showsSelection && i < _items.count && _items[i].selected) {
             _lozenge.hidden = NO;
-            _lozenge.frame = CGRectInset(f, 0, (h - MIN(w, h)) / 2);
+            _lozenge.frame = self.horizontal ? f : CGRectInset(f, 0, (h - MIN(w, h)) / 2);
             _lozenge.layer.cornerRadius = MIN(w, h) / 2;
         }
     }
@@ -315,7 +342,12 @@ static void LTBSyncBar(UIView *bar) {
         anchor = CGRectUnion(anchor, [item convertRect:item.bounds toView:bar]);
     }
     BOOL vertical = !CGRectIsNull(anchor) && anchor.size.height > anchor.size.width * 1.5;
-    if (!LTBOn(LTBKeyBar) || LTBSideStrip(w) <= 0 || !vertical || !order.count) {
+    // Two poses get ours: the strip (a rail, the toolbar above it), and the Duo unfolded and upright,
+    // which has no strip and YouTube's bar along the bottom (a labeled bar; measured 669x951, YouTube's bar
+    // 52pt tall and centred). Anything else keeps YouTube's.
+    BOOL rail = LTBSideStrip(w) > 0 && vertical;
+    BOOL bottom = !rail && !vertical && LTBSideStrip(w) <= 0 && w.bounds.size.width >= LTBDuoWindow;
+    if (!LTBOn(LTBKeyBar) || !(rail || bottom) || !order.count) {
         LTBRestoreBar(bar);
         LTBRestoreHeaderButtons();
         return;
@@ -380,8 +412,11 @@ static void LTBSyncBar(UIView *bar) {
         }
     }
 
-    // The header's buttons, whatever the page on top has: search becomes the round button under the rail,
-    // the rest the toolbar. Their own drawing goes clear; they stay where they are, and are what's tapped.
+    // The header's buttons, whatever the page on top has: search becomes the round button beside the bar,
+    // and in the strip the rest become the toolbar (upright they stay in the header's row, as the list has
+    // it). What moves goes clear where it was; it stays there, and is what's tapped. Each sync starts from
+    // YouTube's own, since the pose may have changed which of them move.
+    LTBRestoreHeaderButtons();
     NSMutableArray<LTBItem *> *tools = [NSMutableArray array];
     LTBItem *search = nil;
     UIView *buttons = onScreen ? LTBTopRightButtons(w, objc_getClass("YTRightNavigationButtons"), 0) : nil;
@@ -397,10 +432,17 @@ static void LTBSyncBar(UIView *bar) {
             if (!glyph) continue;
             __weak UIView *weakControl = control;
             LTBItem *tool = LTBMakeItem(control.accessibilityLabel, glyph, NO, ^{ LTBTap(weakControl); });
-            if ([control.accessibilityIdentifier isEqualToString:LTBSearchID]) search = tool; else [tools addObject:tool];
+            BOOL isSearch = [control.accessibilityIdentifier isEqualToString:LTBSearchID];
+            if (isSearch) search = tool; else if (rail) [tools addObject:tool];
+            if (isSearch && bottom) {
+                control.alpha = 0;
+                objc_setAssociatedObject(control, kLTBMoved, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (!sMovedButtons) sMovedButtons = [NSHashTable weakObjectsHashTable];
+                [sMovedButtons addObject:control];
+            }
         }
-        if (search || tools.count) {
-            if (buttons.alpha != 0) buttons.alpha = 0;
+        if (rail && (search || tools.count)) {
+            buttons.alpha = 0;
             objc_setAssociatedObject(buttons, kLTBMoved, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (!sMovedButtons) sMovedButtons = [NSHashTable weakObjectsHashTable];
             [sMovedButtons addObject:buttons];
@@ -414,6 +456,7 @@ static void LTBSyncBar(UIView *bar) {
         objc_setAssociatedObject(bar, kLTBBar, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     mine.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    mine.rail.horizontal = bottom;
     [mine.rail setItems:tabs];
     [mine.toolbar setItems:tools];
     [mine.search setItems:search ? @[search] : @[]];
@@ -435,24 +478,37 @@ static void LTBSyncBar(UIView *bar) {
     else if (bar.subviews.lastObject != mine) [bar bringSubviewToFront:mine];
     if (!CGRectEqualToRect(mine.frame, bar.bounds)) mine.frame = bar.bounds;
 
-    // Packed from the foot of YouTube's bar up: search, then the rail. The toolbar hangs under the status
-    // bar's clock and Wi-Fi, wherever that leaves it relative to the bar.
-    CGFloat mid = CGRectGetMidX(anchor), foot = CGRectGetMaxY(anchor);
-    CGRect searchFrame = CGRectMake(mid - LTBCircle / 2, foot - LTBCircle, LTBCircle, LTBCircle);
-    CGFloat railHeight = mine.rail.fittingHeight;
-    CGFloat railFoot = search ? CGRectGetMinY(searchFrame) - LTBGap : foot;
-    CGRect railFrame = CGRectMake(mid - LTBGlassWidth / 2, railFoot - railHeight, LTBGlassWidth, railHeight);
-    CGFloat statusLine = w.bounds.size.width >= LTBDuoWindow ? LTBStatusBottomUnfolded : LTBStatusBottomFolded;
-    CGFloat statusBottom = [w convertPoint:CGPointMake(0, statusLine) toView:mine].y;
-    CGFloat toolHeight = mine.toolbar.fittingHeight;
-    CGRect toolFrame = CGRectMake(mid - LTBGlassWidth / 2, MIN(statusBottom, CGRectGetMinY(railFrame) - LTBGap - toolHeight),
-                                  LTBGlassWidth, toolHeight);
+    CGRect searchFrame, railFrame, toolFrame = CGRectZero;
+    if (rail) {
+        // Packed from the foot of YouTube's bar up: search, then the rail. The toolbar hangs under the status
+        // bar's clock and Wi-Fi, wherever that leaves it relative to the bar.
+        CGFloat mid = CGRectGetMidX(anchor), foot = CGRectGetMaxY(anchor);
+        searchFrame = CGRectMake(mid - LTBCircle / 2, foot - LTBCircle, LTBCircle, LTBCircle);
+        CGFloat railHeight = mine.rail.fittingHeight;
+        CGFloat railFoot = search ? CGRectGetMinY(searchFrame) - LTBGap : foot;
+        railFrame = CGRectMake(mid - LTBGlassWidth / 2, railFoot - railHeight, LTBGlassWidth, railHeight);
+        CGFloat statusLine = w.bounds.size.width >= LTBDuoWindow ? LTBStatusBottomUnfolded : LTBStatusBottomFolded;
+        CGFloat statusBottom = [w convertPoint:CGPointMake(0, statusLine) toView:mine].y;
+        CGFloat toolHeight = mine.toolbar.fittingHeight;
+        toolFrame = CGRectMake(mid - LTBGlassWidth / 2, MIN(statusBottom, CGRectGetMinY(railFrame) - LTBGap - toolHeight),
+                               LTBGlassWidth, toolHeight);
+    } else {
+        // Side by side on YouTube's bar's line: the labeled bar, then search, the pair centred where its
+        // tabs were.
+        CGFloat midX = CGRectGetMidX(anchor), midY = CGRectGetMidY(anchor);
+        CGFloat railWidth = mine.rail.fittingWidth;
+        CGFloat total = railWidth + (search ? LTBGap + LTBBottomCircle : 0);
+        CGFloat left = midX - total / 2;
+        railFrame = CGRectMake(left, midY - LTBBottomHeight / 2, railWidth, LTBBottomHeight);
+        searchFrame = CGRectMake(left + railWidth + LTBGap, midY - LTBBottomCircle / 2, LTBBottomCircle, LTBBottomCircle);
+    }
+    railFrame = CGRectIntegral(railFrame);
     BOOL moved = !CGRectEqualToRect(mine.rail.frame, railFrame);
     mine.search.frame = searchFrame;
     mine.rail.frame = railFrame;
-    mine.toolbar.frame = toolFrame;
-    if (moved) LTBLog(@"bar: rail %@ (%lu tabs) toolbar %@ (%lu) search %@ in YouTube's bar %@, its tabs %@",
-                      NSStringFromCGRect(railFrame), (unsigned long)tabs.count, NSStringFromCGRect(toolFrame),
+    if (rail) mine.toolbar.frame = toolFrame;
+    if (moved) LTBLog(@"bar: %@ %@ (%lu tabs) toolbar %@ (%lu) search %@ in YouTube's bar %@, its tabs %@",
+                      rail ? @"rail" : @"bottom", NSStringFromCGRect(railFrame), (unsigned long)tabs.count, NSStringFromCGRect(toolFrame),
                       (unsigned long)tools.count, search ? @"yes" : @"no", NSStringFromCGRect(bar.frame), [order componentsJoinedByString:@","]);
 }
 

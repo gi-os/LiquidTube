@@ -57,9 +57,10 @@ screen yet.
   the `YTQTMButton`s in the topmost `YTRightNavigationButtons` (search is
   `id.ui.navigation.search.button`), and for Subscriptions the Home page's "Subs" section tab (a
   `YTTabButton`, `id.ui.tab.ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS.button`). YouTube's bar's
-  subviews and the header's button row go clear but still lay out. Where the bar isn't vertical in a strip
-  (unfolded upright, other devices) YouTube's own stays.
-- `Header.x`       the Home page's section tabs beside the logo: the `YTTabTitlesView` that
+  subviews and the header's button row go clear but still lay out. Unfolded and upright (669x951, no strip, the status bar
+  82pt across the top) YouTube's bar is 52pt tall along the bottom, and ours there is a labeled glass bar
+  with search beside it; the header keeps its other buttons. Other devices keep YouTube's bar.
+- `Header.x`       the Home page's section tabs beside the logo: the `YTHomeTabTitlesView` that
   `YTHeaderContentComboView -enableSubheaderBarWithView:` is handed goes into the `YTHeaderView`, right of
   `id.youtube.logo`, and the page is never told it has a subheader, so its own inset and scroll sums come
   out for one row. Only with the side strip, the logo's page and the section tabs; logs what it decided.
@@ -70,8 +71,9 @@ screen yet.
   string, the SSO keychain group replaced with the one this copy really has, a Documents folder standing in
   for the app group, and `YTHotConfig`'s encoded-hacks context off. Not a toggle.
 - `Debug.x`        the layout dump: view/VC hierarchy, the bar and player frames in window coordinates,
-  the filter tally and `LTBLog`'s lines. Written to `Documents/LiquidTube/dumps/NNN-reason.txt` at launch
-  and whenever the screen changes (emptied each launch; `scripts/pull_dumps.sh` reads them over USB), and
+  the filter tally and `LTBLog`'s lines. Written to `Documents/LiquidTube/dumps/<launch>/NNN-reason.txt` at
+  launch and whenever the screen changes or the header or bar moves (one folder per launch, five kept;
+  `scripts/pull_dumps.sh` reads them over USB), and
   copied to the pasteboard by a four-finger long press (three is the Duo's system copy/paste). A
   diagnostic build (workflow input `dump_url`) also POSTs it to `scripts/dump_receiver.sh` on the Mac mini.
 - `LiquidTube.plist`  bundle filter (`com.google.ios.youtube`).

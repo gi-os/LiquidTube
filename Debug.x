@@ -113,19 +113,36 @@ static NSString *LTBDumpText(UIWindow *w) {
     return out;
 }
 
-// Dumps as files too: Documents/LiquidTube/dumps/NNN-reason.txt in the app's own container, which a Mac
-// reads over USB (scripts/pull_dumps.sh): no pasting, no tunnel. Emptied at each launch, at most 120 a
-// launch. Off with `liquidtube_dump_files` set to NO.
+// Dumps as files too: Documents/LiquidTube/dumps/<launch>/NNN-reason.txt in the app's own container,
+// which a Mac reads over USB (scripts/pull_dumps.sh): no pasting, no tunnel. One folder per launch, named
+// by when it started, the five newest kept (iOS relaunches the app whenever it likes, and a walk through
+// the screens was lost when each launch emptied the lot); at most 120 dumps a launch. Off with
+// `liquidtube_dump_files` set to NO.
 static NSURL *LTBDumpDirectory(void) {
     static NSURL *directory;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSFileManager *fm = NSFileManager.defaultManager;
         NSURL *documents = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
-        NSURL *d = [[documents URLByAppendingPathComponent:@"LiquidTube" isDirectory:YES]
-                    URLByAppendingPathComponent:@"dumps" isDirectory:YES];
-        if (!d) return;
-        [fm removeItemAtURL:d error:nil];
+        NSURL *root = [[documents URLByAppendingPathComponent:@"LiquidTube" isDirectory:YES]
+                       URLByAppendingPathComponent:@"dumps" isDirectory:YES];
+        if (!root) return;
+        NSMutableArray<NSString *> *launches = [NSMutableArray array];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:root.path error:nil] ?: @[]) {
+            BOOL isDirectory = NO;
+            NSString *path = [root.path stringByAppendingPathComponent:name];
+            if ([fm fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory) [launches addObject:name];
+            else [fm removeItemAtPath:path error:nil];   // loose files from before there were folders
+        }
+        [launches sortUsingSelector:@selector(compare:)];
+        while (launches.count > 4) {
+            [fm removeItemAtPath:[root.path stringByAppendingPathComponent:launches.firstObject] error:nil];
+            [launches removeObjectAtIndex:0];
+        }
+        NSDateFormatter *stamp = [NSDateFormatter new];
+        stamp.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        stamp.dateFormat = @"yyyyMMdd-HHmmss";
+        NSURL *d = [root URLByAppendingPathComponent:[stamp stringFromDate:NSDate.date] isDirectory:YES];
         if ([fm createDirectoryAtURL:d withIntermediateDirectories:YES attributes:nil error:nil]) directory = d;
     });
     return directory;
@@ -262,10 +279,32 @@ static void LTBShapeOf(UIViewController *vc, int depth, NSMutableString *shape) 
     }
 }
 
+// The first view of a class, near the top of the tree (the header and the bars are; cells aren't gone into).
+static UIView *LTBFirstView(UIView *v, Class cls, NSInteger depth) {
+    if (!v || depth > 14) return nil;
+    if ([v isKindOfClass:cls]) return v;
+    if ([v isKindOfClass:UICollectionViewCell.class] || [v isKindOfClass:UITableViewCell.class]) return nil;
+    for (UIView *sub in v.subviews) {
+        UIView *found = LTBFirstView(sub, cls, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
 static NSString *LTBShape(UIWindow *w) {
     NSMutableString *shape = [NSMutableString stringWithFormat:@"%@ h%ld v%ld ", NSStringFromCGRect(w.bounds),
                               (long)w.traitCollection.horizontalSizeClass, (long)w.traitCollection.verticalSizeClass];
     LTBShapeOf(w.rootViewController, 0, shape);
+    // The header and the bar slide away as the feed scrolls and back at its top, with no screen changing:
+    // where they are (to the nearest 24pt) is part of the shape, so both states get a dump.
+    for (NSString *name in @[@"YTHeaderView", @"YTFloatingPivotBarView", @"YTPivotBarView", @"YTPlayerView"]) {
+        Class cls = objc_getClass(name.UTF8String);
+        UIView *v = cls ? LTBFirstView(w, cls, 0) : nil;
+        if (!v) continue;
+        CGRect f = [v convertRect:v.bounds toView:w];
+        [shape appendFormat:@" %@@%ld,%ld,%ldx%ld", name, lround(f.origin.x / 24), lround(f.origin.y / 24),
+                            lround(f.size.width / 24), lround(f.size.height / 24)];
+    }
     return shape;
 }
 
