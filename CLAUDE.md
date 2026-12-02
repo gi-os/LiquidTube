@@ -22,7 +22,7 @@ shipped" to "fixed"; the real app is edited, so the Home feed, sign-in and Premi
    exactly half a feed column wide (13pt short as shipped); the "…" button on the card's edge, not
    overhanging. Portrait: the title row beside the clock, not below it. Cover screen: the same. Everywhere:
    the products strip under a video on one inset, like the chapters strip.
-3. **Watch screen** (not started). Cover, page: the status bar as a strip across the top instead of a
+3. **Watch screen** (the actions in the strip, first pass — `Watch.x`; the rest not started). Cover, page: the status bar as a strip across the top instead of a
    column over the video; the channel (avatar, name, Join, bell) in that strip, tinted with a blur of the
    video; the details line on the actions' row; actions as pills; the progress bar full width. Cover,
    fullscreen (both ways round and upright): controls clear of the rounded corners and the camera hole, the
@@ -64,6 +64,12 @@ screen yet.
   `YTHeaderContentComboView -enableSubheaderBarWithView:` is handed goes into the `YTHeaderView`, right of
   `id.youtube.logo`, and the page is never told it has a subheader, so its own inset and scroll sums come
   out for one row. Only with the side strip, the logo's page and the section tabs; logs what it decided.
+- `Watch.x`        the watch page's actions in the strip: a glass rail on the tab rail's line, one button per
+  action of YouTube's row (`id.video.non_scrollable_action_bar` in the details list under the player:
+  `id.video.like.button`, `.dislike.`, `.share.`, two `id.elements.button`), each tapping YouTube's own
+  through its Texture node; YouTube's row goes clear meanwhile. Hooked on `YTWatchSingleItemView` (the view
+  of `YTWatchViewController`), re-synced twice a second while the page is on screen. Only with the strip
+  and while that row is on screen.
 - `Sideload.x`     sign-in under our own bundle id (`com.gios.liquidtube`), after PoomSmart's IAmYouTube
   (MIT; follow its current Tweak.x, not the stale copy in YouTube Plus's repo): the bundle id answered as
   YouTube's to every caller (`NSBundle`, main bundle only; answering only YouTube's own code got Google's

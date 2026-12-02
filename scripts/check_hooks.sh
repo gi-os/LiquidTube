@@ -9,7 +9,7 @@
 # it, and LTB_FIND_SELECTORS=<regex> the classes implementing matching methods (scripts/objc_find.py).
 # LTB_DUMP_CLASSES=<regex> prints the full method lists of the classes matching it (scripts/objc_dump.py).
 set -euo pipefail
-HOOKED="YTPivotBarView YTFloatingPivotBarView YTPivotBarItemView YTRightNavigationButtons YTTabButton YTHeaderContentComboView YTHeaderView YTTabTitlesView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
+HOOKED="YTPivotBarView YTFloatingPivotBarView YTPivotBarItemView YTRightNavigationButtons YTTabButton YTHeaderContentComboView YTHeaderView YTWatchSingleItemView YTIElementRenderer YTAsyncCollectionView YTShortsStartupCoordinatorImpl
 _ASCollectionViewCell
 YTVersionUtils GCKBUtils GPCDeviceInfo OGLBundle GVROverlayView APMAEU
 GULAppEnvironmentUtil SSOConfiguration SSOClientLogin SSOKeychainHelper SSOKeychainCore YTHotConfig"

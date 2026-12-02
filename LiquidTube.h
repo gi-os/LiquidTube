@@ -7,6 +7,7 @@
 #define LTBKeyShorts  @"liquidtube_hide_shorts"   // the Shorts tab, Shorts shelves and cells, starting up in Shorts
 #define LTBKeyBar     @"liquidtube_glass_bar"     // Bar.x: the glass rail, toolbar and search in the Duo's strip
 #define LTBKeyMergeTabs @"liquidtube_merge_tabs"  // Header.x: the section tabs beside the logo
+#define LTBKeyWatchActions @"liquidtube_watch_actions"  // Watch.x: the watch page's actions in the strip
 #define LTBKeyDumpFiles @"liquidtube_dump_files" // Debug.x writes each layout dump into Documents/LiquidTube/dumps
 
 BOOL LTBOn(NSString *key);                                       // Shorts.x
